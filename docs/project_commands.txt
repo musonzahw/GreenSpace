@@ -1,0 +1,38 @@
+# Project Setup & Run Commands for Greenspace App
+
+# 1. Install Node.js dependencies (for React Native app)
+npm install
+
+# 2. Install Expo CLI globally (if not already installed)
+npm install -g expo-cli
+
+# 3. Start the React Native app (Expo)
+expo start
+
+# 4. Install Python dependencies for backend (from backend/ directory)
+cd backend
+pip install -r requirements.txt
+
+# 5. Run the FastAPI backend (from backend/ directory)
+uvicorn app_fastapi:app --reload --host 0.0.0.0 --port 8000
+
+# 6. (Optional) If using Android Studio for native build, open android/ in Android Studio
+
+# 7. (Optional) Run tests (if any are defined)
+# npm test
+# or
+# pytest
+
+# 8. (Optional) Lint the code (if ESLint or similar is set up)
+# npx eslint .
+
+# 9. (Optional) Build the app for production
+# expo build:android
+# expo build:ios
+
+# 10. (Optional) Docker (if you want to run backend in Docker)
+# cd backend
+# docker build -t greenspace-backend .
+# docker run -p 8000:8000 greenspace-backend
+
+# End of commands

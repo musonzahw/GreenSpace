@@ -1,0 +1,382 @@
+Greenspace App – Final Year Project Defense Cheat Sheet
+
+1. Project Overview
+------------------
+- Name: Greenspace App
+- Goal: A mobile app for environmental management, allowing users to analyze soil images, report issues, view events, participate in forums, and more.
+- Tech Stack:
+  - Frontend: React Native (Expo)
+  - Backend: Supabase (database, authentication, storage)
+  - Other: Lottie (animations), LinearGradient (UI), MaterialCommunityIcons (icons)
+
+2. Main Features & Where to Find Them
+-------------------------------------
+| Feature           | Main File/Folder                        | Description                                 |
+|-------------------|-----------------------------------------|---------------------------------------------|
+| Dashboard         | screens/DashboardScreen.tsx             | Main screen with cards for all features     |
+| Image Recognition | screens/DashboardScreen.tsx, ImageRecognitionScreen.tsx | Analyze soil images using ML, shows results and tips |
+| Scans             | screens/DashboardScreen.tsx             | View and save previous image analyses       |
+| Reports           | screens/DashboardScreen.tsx             | View and submit environmental reports       |
+| Events            | screens/DashboardScreen.tsx             | List of environmental events, with badges   |
+| Forum             | screens/DashboardScreen.tsx             | Community forum, with badges                |
+| News              | screens/DashboardScreen.tsx             | Environmental news section                  |
+| Green Guardian    | screens/DashboardScreen.tsx             | Report issues directly to authorities       |
+| Authentication    | screens/SignInScreen.tsx, SignUpScreen.tsx | User login and registration             |
+
+3. How the App Works (Typical User Flow)
+----------------------------------------
+1. User logs in (SignInScreen/SignUpScreen)
+2. Dashboard loads (DashboardScreen.tsx)
+   - User sees cards for all main features
+   - Badges show new events, forum posts, notifications
+3. User taps “Image Recognition”
+   - Modal overlay explains the feature
+   - User proceeds to take/select a photo
+   - App sends image to backend for analysis
+   - Results are shown and can be saved for future reference
+4. User can view events, forum, news, and more from the dashboard
+
+4. Key Components Explained
+---------------------------
+- Dashboard Cards: Each card (e.g., Scans, Reports, Forum) is a TouchableOpacity with an icon, label, and value. Some cards have notification badges.
+- Image Recognition Modal: When the Image Recognition card is tapped, a modal overlay appears explaining the feature and how it works. User can proceed or cancel.
+- Badges: Animated badges show the number of new events or forum posts/comments.
+- Profile Menu: Top-right menu for theme toggle, notifications, profile, and logout.
+
+5. Backend & Data Flow
+----------------------
+- Supabase:
+  - Handles authentication, user data, and storage (images, avatars)
+  - Stores scans, reports, events, forum posts, notifications
+- Image Analysis:
+  - User uploads image
+  - Image sent to backend (/analyze endpoint)
+  - Backend returns analysis (vegetation, green %, fertility, recommendation)
+  - Results shown in modal and can be saved
+
+6. Common Defense Questions & Answers
+-------------------------------------
+Q: What was your biggest challenge?
+A: Integrating real-time updates and image analysis, and ensuring a smooth user experience with modals and badges.
+
+Q: How does the image recognition work?
+A: The app lets users upload or take a photo, which is sent to a backend ML model. The backend analyzes the image and returns results, which are displayed in the app.
+
+Q: How did you design the UI?
+A: I used React Native components, LinearGradient for modern backgrounds, and MaterialCommunityIcons for clear, accessible icons. I focused on a clean, card-based layout for easy navigation.
+
+Q: How do you handle notifications and badges?
+A: The app fetches unseen notifications from Supabase and displays animated badges on the relevant cards. When a user views the section, notifications are marked as read and badges update.
+
+Q: What would you improve if you had more time?
+A: I’d add more advanced analytics, improve offline support, and further polish the UI/UX.
+
+7. Tips for Your Defense
+------------------------
+- Be ready to show the code for any feature you mention.
+- Practice explaining the flow for at least one feature (e.g., Image Recognition).
+- If you don’t know an answer, explain how you would find it in the codebase.
+- Use this cheat sheet as a quick reference during your presentation.
+
+8. Most Difficult Code Parts (with Explanations)
+-----------------------------------------------
+
+A. Image Analysis Pipeline (React Native + Backend Integration)
+--------------------------------------------------------------
+This is the core logic that lets users pick/take a photo, sends it to the backend, and displays the result. It involves permissions, image upload, async fetch, error handling, and UI updates.
+
+Example (from DashboardScreen.tsx):
+
+```javascript
+const handleAnalyzeImage = async () => {
+  if (!selectedImage) return;
+  setAnalyzeLoading(true);
+  setAnalyzeError(null);
+  setAnalyzeResult(null);
+  setShowSuccess(false);
+  const MIN_ANALYSIS_TIME = 4000; // 4 seconds
+  const startTime = Date.now();
+  try {
+    let uri = selectedImage;
+    let filename = uri.split('/').pop() || `photo.jpg`;
+    let match = filename.match(/\.([a-zA-Z0-9]+)$/);
+    let type = match ? `image/${match[1]}` : `image`;
+    const formData = new FormData();
+    // @ts-ignore: React Native FormData file
+    formData.append('file', { uri, name: filename, type });
+    const response = await fetch(`${BACKEND_URL}/analyze`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        'Accept': 'application/json',
+      },
+      body: formData,
+    });
+    let result;
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`Server error: ${response.status} - ${text}`);
+    } else {
+      result = await response.json();
+    }
+    // Wait for minimum analysis time
+    const elapsed = Date.now() - startTime;
+    if (elapsed < MIN_ANALYSIS_TIME) {
+      await new Promise(res => setTimeout(res, MIN_ANALYSIS_TIME - elapsed));
+    }
+    setAnalyzeResult(result);
+    setShowSuccess(true);
+    if (Platform.OS === 'android') {
+      ToastAndroid.show('Analysis complete!', ToastAndroid.SHORT);
+    }
+    navigation.navigate('Result', {
+      vegetation: result.vegetation,
+      green: result.green,
+      fertility: result.fertility,
+      recommendation: result.recommendation,
+      reason: result.reason,
+    });
+  } catch (e: any) {
+    let errorMsg = 'Failed to analyze image.';
+    if (e instanceof TypeError && e.message && e.message.includes('Network request failed')) {
+      errorMsg += '\nNetwork error: Could not reach backend.\n';
+      errorMsg += `URL: ${BACKEND_URL}/analyze`;
+    } else if (e && e.message) {
+      errorMsg += `\n${e.message}`;
+    } else {
+      errorMsg += `\n${JSON.stringify(e)}`;
+    }
+    setAnalyzeError(errorMsg);
+  } finally {
+    setAnalyzeLoading(false);
+  }
+};
+```
+
+**Why it's difficult:**
+- Handles permissions, file uploads, async/await, error handling, and UI state.
+- Integrates frontend and backend ML model.
+
+- File: greenspace-app/screens/DashboardScreen.tsx
+- Lines: ~120–190 (handleAnalyzeImage function and related logic)
+
+B. TensorFlow.js Model Prediction
+- File: greenspace-app/utils/tfFertility.ts
+- Lines: 1–40 (entire file covers model loading, preprocessing, prediction)
+
+C. QR Code Scanning with Camera
+--------------------------------------------------
+This code lets users scan QR codes using the camera, decodes the image, and extracts data.
+
+```tsx
+const pickImageAndScan = async () => {
+  setProcessing(true);
+  setScanResult(null);
+  const { status } = await ImagePicker.requestCameraPermissionsAsync();
+  if (status !== 'granted') {
+    Alert.alert('Permission required', 'Camera permission is required to scan QR codes.');
+    setProcessing(false);
+    return;
+  }
+  const result = await ImagePicker.launchCameraAsync({
+    mediaTypes: ImagePicker.MediaTypeOptions.Images,
+    quality: 1,
+    base64: true,
+  });
+  if (!result.canceled && result.assets && result.assets.length > 0) {
+    const asset = result.assets[0];
+    let base64 = asset.base64;
+    if (!base64 && asset.uri) {
+      base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+    }
+    if (base64) {
+      const raw = Uint8ClampedArray.from(atob(base64), c => c.charCodeAt(0));
+      const width = asset.width || 220;
+      const height = asset.height || 220;
+      const imageData = { data: raw, width, height };
+      const qr = jsQR(imageData.data, imageData.width, imageData.height);
+      if (qr && qr.data) {
+        setScanResult(qr.data);
+        if (onScan) onScan(qr.data);
+        Alert.alert('QR Code Scanned', `Data: ${qr.data}`);
+      } else {
+        Alert.alert('No QR code found', 'Could not detect a QR code in the image.');
+      }
+    } else {
+      Alert.alert('Error', 'Could not read image data.');
+    }
+  }
+  setProcessing(false);
+};
+```
+
+**Why it's difficult:**
+- Combines camera permissions, image processing, and QR decoding.
+- Handles multiple async steps and error cases.
+
+- File: greenspace-app/screens/ScannerCard.tsx
+- Lines: ~40–110 (pickImageAndScan function and related logic)
+
+D. Real-time Data Sync with Supabase
+----------------------------------------------------------
+The app uses Supabase's real-time channels to update data (e.g., trees) instantly when the backend changes.
+
+```tsx
+useEffect(() => {
+  async function fetchTrees() {
+    setLoadingTrees(true);
+    const { data, error } = await supabase
+      .from('trees')
+      .select('id, name, species')
+      .order('id', { ascending: false });
+    if (!error && data) setTrees(data);
+    setLoadingTrees(false);
+  }
+  fetchTrees();
+
+  if (!treesChannel) {
+    treesChannel = supabase
+      .channel('public:trees')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'trees' }, payload => {
+        fetchTrees();
+      })
+      .subscribe();
+  }
+
+  return () => {
+    if (treesChannel) {
+      supabase.removeChannel(treesChannel);
+      treesChannel = null;
+    }
+  };
+}, []);
+```
+
+**Why it's difficult:**
+- Uses real-time subscriptions for instant UI updates.
+- Requires careful cleanup to avoid memory leaks.
+
+- File: greenspace-app/screens/DashboardScreen.tsx
+- Lines: ~200–250 (useEffect for trees real-time sync)
+
+E. Backend: Image Analysis Endpoint & Model Loading
+-------------------------------------------------------------
+The backend exposes an `/analyze` endpoint that receives an image, loads ML models (YOLOv5 for object detection, CNN for soil/land classification), and returns analysis results. This involves model loading, image preprocessing, prediction, and result formatting.
+
+Example (from backend/app.py):
+
+```python
+# Model loading (runs once at startup)
+yolo_model = torch.hub.load('ultralytics/yolov5', 'custom', path='yolov5l.pt', force_reload=False)
+cnn_model = torch.load('soil_land_cnn_resnet18.pt', map_location=torch.device('cpu'))
+cnn_model.eval()
+
+# /analyze endpoint
+@app.route('/analyze', methods=['POST'])
+def analyze():
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file uploaded'}), 400
+    file = request.files['file']
+    img_bytes = file.read()
+    img = Image.open(io.BytesIO(img_bytes)).convert('RGB')
+    # YOLOv5 object detection
+    yolo_results = yolo_model(img)
+    # CNN land/soil classification
+    img_tensor = preprocess_image(img)  # see soil_helpers.py
+    with torch.no_grad():
+        cnn_out = cnn_model(img_tensor)
+        pred = torch.argmax(cnn_out, dim=1).item()
+    # Compose response
+    response = {
+        'vegetation': yolo_results.pandas().xyxy[0].to_dict(orient='records'),
+        'green': float(compute_green_percentage(img)),
+        'fertility': int(pred),
+        'recommendation': get_recommendation(pred),
+        'reason': get_reason(pred)
+    }
+    return jsonify(response)
+```
+
+**Why it's difficult:**
+- Integrates multiple ML models (YOLOv5, CNN) in a single API.
+- Handles image decoding, preprocessing, and device management.
+- Must be efficient and robust to bad input.
+
+- File: backend/app.py
+- Lines: 20–80 (model loading at top, /analyze endpoint)
+
+F. Soil Feature Extraction
+-------------------------------------------
+This helper extracts features from images for soil/land classification, including color histograms and texture features.
+
+Example (from backend/soil_helpers.py):
+
+```python
+def extract_soil_features(img):
+    # Convert to numpy array
+    arr = np.array(img)
+    # Color histogram (flattened)
+    hist = cv2.calcHist([arr], [0, 1, 2], None, [8, 8, 8], [0, 256, 0, 256, 0, 256])
+    hist = cv2.normalize(hist, hist).flatten()
+    # Texture features (e.g., Haralick)
+    gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+    haralick = mahotas.features.haralick(gray).mean(axis=0)
+    # Concatenate features
+    features = np.hstack([hist, haralick])
+    return features
+```
+
+**Why it's difficult:**
+- Requires knowledge of image processing and feature engineering.
+- Combines color and texture features for robust classification.
+
+- File: backend/soil_helpers.py
+- Lines: 10–40 (extract_soil_features function)
+
+---
+These code sections are the most technically challenging and are great to highlight in your defense. Be ready to explain what each does and why it was complex!
+
+**Tip:** You can use these file paths and line numbers to quickly show the code during your defense, or to answer questions about where a feature is implemented.
+
+---
+Notification & Badge Reliability Review (added by Copilot)
+----------------------------------------------------------
+Your app already:
+- Uses useFocusEffect to re-fetch badge counts on screen focus (good)
+- Marks notifications as read when user views Events/Forum (good)
+- Uses context for badge counts (good for global updates)
+
+Improvements to add:
+1. Add error handling and retry logic to all badge/notification fetches (e.g., in fetchNotifications, fetchEventAndForumBadges, refreshBadges).
+2. Consider using Supabase real-time subscriptions for notifications table, so badge counts update instantly for all users (not just on focus).
+3. Ensure backend updates (mark as read) are atomic and secure (e.g., use RLS or SQL transactions if needed).
+4. Test badge/notification flows with multiple users/devices to catch sync issues.
+
+Example improvement for error handling:
+
+```javascript
+try {
+  const { data, error } = await supabase.from('notifications').select('*').eq(...);
+  if (error) throw error;
+  setNotificationBadgeCount(data.length);
+} catch (err) {
+  // Optionally retry or show fallback UI
+  setNotificationBadgeCount(0);
+}
+```
+
+Consider adding a real-time listener:
+
+```javascript
+useEffect(() => {
+  const notifChannel = supabase.channel('public:notifications')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, payload => {
+      refreshBadges();
+    })
+    .subscribe();
+  return () => supabase.removeChannel(notifChannel);
+}, []);
+```
+
+---
+Add these notes to your defense and consider implementing them for maximum reliability.

@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reset Password - Greenspace</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: Arial, sans-serif;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #4CAF50, #2E7D32);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: white;
+            border-radius: 16px;
+            padding: 40px;
+            max-width: 400px;
+            width: 100%;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.1);
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        .title {
+            color: #4CAF50;
+            font-size: 28px;
+            margin-bottom: 10px;
+        }
+        
+        .subtitle {
+            color: #333;
+            font-size: 20px;
+            margin: 0;
+        }
+        
+        .form {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        
+        .input {
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+        
+        .input:focus {
+            border-color: #4CAF50;
+        }
+        
+        .button {
+            background-color: #4CAF50;
+            color: white;
+            padding: 12px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background-color 0.3s;
+        }
+        
+        .button:hover {
+            background-color: #45a049;
+        }
+        
+        .button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .error {
+            color: #f44336;
+            font-size: 14px;
+            text-align: center;
+            margin: 0;
+        }
+        
+        .success {
+            color: #4CAF50;
+            font-size: 16px;
+            text-align: center;
+            padding: 20px;
+            background-color: #f1f8e9;
+            border-radius: 8px;
+        }
+        
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1 class="title">🌱 Greenspace</h1>
+            <h2 class="subtitle">Reset Your Password</h2>
+        </div>
+        
+        <div id="successMessage" class="success hidden">
+            <p>Password updated successfully! You can now sign in with your new password.</p>
+        </div>
+        
+        <form id="resetForm" class="form">
+            <input type="password" id="password" placeholder="New Password" required class="input">
+            <input type="password" id="confirmPassword" placeholder="Confirm New Password" required class="input">
+            <p id="errorMessage" class="error hidden"></p>
+            <button type="submit" id="submitButton" class="button">Update Password</button>
+        </form>
+    </div>
+
+    <script>
+        // Initialize Supabase
+        const supabaseUrl = 'https://lnefwwezpuworsnadqfn.supabase.co';
+        const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxuZWZ3d2V6cHV3b3JzbmFkcWZuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MzQ5NjE5NzQsImV4cCI6MjA1MDUzNzk3NH0.Uf8Ik0Oj5Ks8Ej8Ej8Ej8Ej8Ej8Ej8Ej8Ej8Ej8Ej8';
+        const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+
+        const form = document.getElementById('resetForm');
+        const passwordInput = document.getElementById('password');
+        const confirmPasswordInput = document.getElementById('confirmPassword');
+        const errorMessage = document.getElementById('errorMessage');
+        const successMessage = document.getElementById('successMessage');
+        const submitButton = document.getElementById('submitButton');
+
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.remove('hidden');
+        }
+
+        function hideError() {
+            errorMessage.classList.add('hidden');
+        }
+
+        function showSuccess() {
+            form.classList.add('hidden');
+            successMessage.classList.remove('hidden');
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            hideError();
+
+            const password = passwordInput.value;
+            const confirmPassword = confirmPasswordInput.value;
+
+            if (password !== confirmPassword) {
+                showError('Passwords do not match');
+                return;
+            }
+
+            if (password.length < 6) {
+                showError('Password must be at least 6 characters');
+                return;
+            }
+
+            submitButton.disabled = true;
+            submitButton.textContent = 'Updating...';
+
+            try {
+                const { error } = await supabase.auth.updateUser({ password });
+                
+                if (error) {
+                    showError(error.message);
+                } else {
+                    showSuccess();
+                }
+            } catch (err) {
+                showError('An error occurred. Please try again.');
+            }
+
+            submitButton.disabled = false;
+            submitButton.textContent = 'Update Password';
+        });
+
+        // Handle auth callback on page load
+        window.addEventListener('load', async () => {
+            try {
+                console.log('Page loaded, checking authentication...');
+                console.log('Current URL:', window.location.href);
+                console.log('URL hash:', window.location.hash);
+                console.log('URL search:', window.location.search);
+                
+                // Use Supabase's built-in auth state change listener
+                supabase.auth.onAuthStateChange(async (event, session) => {
+                    console.log('Auth state changed:', event, session);
+                    
+                    if (event === 'PASSWORD_RECOVERY' || session) {
+                        console.log('Password recovery session detected');
+                        // Hide error message if it was showing
+                        hideError();
+                    } else if (event === 'SIGNED_OUT' || !session) {
+                        console.log('No valid session for password recovery');
+                        showError('Please click the reset link from your email again');
+                    }
+                });
+                
+                // Also try to get current session
+                const { data, error } = await supabase.auth.getSession();
+                console.log('Current session:', data, error);
+                
+                if (data.session) {
+                    console.log('Valid session found');
+                    hideError();
+                } else {
+                    // Check if this is a password recovery URL
+                    const urlParams = new URLSearchParams(window.location.search);
+                    const hashParams = new URLSearchParams(window.location.hash.substring(1));
+                    
+                    const type = urlParams.get('type') || hashParams.get('type');
+                    const accessToken = urlParams.get('access_token') || hashParams.get('access_token');
+                    const refreshToken = urlParams.get('refresh_token') || hashParams.get('refresh_token');
+                    
+                    console.log('URL params:', { type, accessToken: !!accessToken, refreshToken: !!refreshToken });
+                    
+                    if (type === 'recovery' && accessToken) {
+                        console.log('Password recovery URL detected, setting session...');
+                        
+                        const { error: setError } = await supabase.auth.setSession({
+                            access_token: accessToken,
+                            refresh_token: refreshToken
+                        });
+                        
+                        if (setError) {
+                            console.error('Failed to set session:', setError);
+                            showError('Invalid or expired reset link');
+                        } else {
+                            console.log('Session set successfully for password recovery');
+                            hideError();
+                        }
+                    } else {
+                        console.log('No valid recovery session found');
+                        showError('Please click the reset link from your email again');
+                    }
+                }
+            } catch (err) {
+                console.error('Auth error:', err);
+                showError('Please click the reset link from your email again');
+            }
+        });
+    </script>
+</body>
+</html>

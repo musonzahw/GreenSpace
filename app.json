@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "greenspace-app",
+    "slug": "greenspace-app",
+    "projectId": "c249d2bd-8150-4dab-8bba-3b826bccca8f",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "plugins": [
+      "expo-web-browser",
+      "expo-barcode-scanner"
+    ],
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "extra": {
+      "traccarBaseUrl": "http://172.27.6.75:8082",
+      "traccarToken": "e8d3a278-2523-44eb-bcc5-806aeda70863",
+      "KINDE_ISSUER_URL": "https://greenspaceapp.kinde.com",
+      "KINDE_CLIENT_ID": "42e5c8636c624b4fb84fb3922b3d89da",
+      "KINDE_POST_CALLBACK_URL": "https://auth.expo.io/@wmusonzah241/greenspace-app",
+      "KINDE_POST_LOGOUT_REDIRECT_URL": "https://auth.expo.io/@wmusonzah241/greenspace-app",
+      "eas": {
+        "projectId": "c249d2bd-8150-4dab-8bba-3b826bccca8f"
+      },
+      "FASTAPI_BASE_URL": "http://172.27.6.229:8000"
+    },
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.CAMERA"
+      ],
+      "package": "com.anonymous.greenspaceapp"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "greenspace"
+  }
+}
