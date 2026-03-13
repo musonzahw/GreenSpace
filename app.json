@@ -1,8 +1,8 @@
 {
   "expo": {
     "name": "greenspace-app",
-    "slug": "greenspace-app",
-    "projectId": "c249d2bd-8150-4dab-8bba-3b826bccca8f",
+    "slug": "greenspace-app-v2",
+    "projectId": "7c2f2c90-4da9-4d63-afd0-173b9f630b69",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -20,9 +20,9 @@
       "KINDE_POST_CALLBACK_URL": "https://auth.expo.io/@wmusonzah241/greenspace-app",
       "KINDE_POST_LOGOUT_REDIRECT_URL": "https://auth.expo.io/@wmusonzah241/greenspace-app",
       "eas": {
-        "projectId": "c249d2bd-8150-4dab-8bba-3b826bccca8f"
+        "projectId": "7c2f2c90-4da9-4d63-afd0-173b9f630b69"
       },
-      "FASTAPI_BASE_URL": "http://172.27.6.229:8000"
+      "FASTAPI_BASE_URL": "http://10.11.39.10:8080"
     },
     "splash": {
       "image": "./assets/splash-icon.png",

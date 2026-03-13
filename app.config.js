@@ -20,7 +20,10 @@ export default ({ config }) => {
       KINDE_ISSUER_URL: "https://greenspaceapp.kinde.com",
       KINDE_CLIENT_ID: "42e5c8636c624b4fb84fb3922b3d89da",
       KINDE_POST_CALLBACK_URL: "https://auth.expo.io/@wmusonzah241/greenspace-app",
-      KINDE_POST_LOGOUT_REDIRECT_URL: "https://auth.expo.io/@wmusonzah241/greenspace-app"
+      KINDE_POST_LOGOUT_REDIRECT_URL: "https://auth.expo.io/@wmusonzah241/greenspace-app",
+      eas: {
+        projectId: "7c2f2c90-4da9-4d63-afd0-173b9f630b69"
+      }
     }
   };
 };
