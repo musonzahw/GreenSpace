@@ -27,6 +27,7 @@ export type RootStackParamList = {
   Admin: undefined;
   GreenGuardian: undefined;
   ImageRecognition: undefined;
+  LiveAnalysis: undefined;
   PasswordReset: undefined;
   PasswordResetConfirmation: undefined;
   ForgotPassword: undefined;

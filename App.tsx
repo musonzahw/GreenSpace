@@ -32,6 +32,7 @@ import HelpAboutScreen from './screens/HelpAboutScreen';
 import AdminScreen from './screens/AdminScreen';
 import GreenGuardianScreen from './screens/GreenGuardianScreen';
 import ImageRecognitionScreen from './screens/ImageRecognitionScreen';
+import LiveAnalysisScreen from './screens/LiveAnalysisScreen';
 import PasswordResetScreen from './screens/PasswordResetScreen';
 import PasswordResetConfirmationScreen from './screens/PasswordResetConfirmationScreen';
 import VerifyResetCodeScreen from './screens/VerifyResetCodeScreen';
@@ -213,6 +214,7 @@ function ThemedApp({ isAuthenticated, setIsAuthenticated, loading }: { isAuthent
         <Stack.Screen name="Admin" component={AdminScreen} />
         <Stack.Screen name="GreenGuardian" component={GreenGuardianScreen} />
         <Stack.Screen name="ImageRecognition" component={ImageRecognitionScreen} />
+        <Stack.Screen name="LiveAnalysis" component={LiveAnalysisScreen} />
         <Stack.Screen name="PasswordReset" component={PasswordResetScreen} />
         <Stack.Screen name="PasswordResetConfirmation" component={PasswordResetConfirmationScreen} />
         <Stack.Screen name="ForgotPassword" component={require('./screens/ForgotPasswordScreen').default} />

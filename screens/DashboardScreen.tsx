@@ -17,6 +17,7 @@ import { Image as RNImage } from 'react-native';
 import LottieView from 'lottie-react-native';
 import BottomNavBar from '../components/BottomNavBar';
 import AppText from '../components/AppText';
+import AnalysisCard from '../components/AnalysisCard';
 
 
 const CARD_COLORS = [
@@ -70,6 +71,7 @@ const DashboardScreen: React.FC = () => {
   const [filteredSuggestions, setFilteredSuggestions] = useState(SUGGESTIONS);
   const [showImageOptions, setShowImageOptions] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [showAnalysisCards, setShowAnalysisCards] = useState(false); // New state for FAB
   const [analyzeResult, setAnalyzeResult] = useState<{
     vegetation: number;
     green: number;
@@ -852,6 +854,43 @@ const DashboardScreen: React.FC = () => {
               <AppText style={{ color: '#e0f7ef', fontSize: 16, fontWeight: '500', textShadowColor: '#388e3c33', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 }}>Environment Management Powered By The JavscriptSage.</AppText>
             </View>
           </View>
+          
+          {/* Recent Analysis Section - Conditionally Rendered */}
+          {showAnalysisCards && (
+            <View style={{ width: '90%', alignSelf: 'center', marginBottom: 18 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <AppText style={{ fontSize: 18, fontWeight: 'bold', color: theme.text }}>
+                  Recent Soil Analysis
+                </AppText>
+                <TouchableOpacity onPress={() => navigation.navigate('LiveAnalysis')}>
+                  <AppText style={{ fontSize: 14, color: theme.primary, fontWeight: '500' }}>
+                    View All →
+                  </AppText>
+                </TouchableOpacity>
+              </View>
+              
+              {/* Sample Analysis Cards */}
+              <AnalysisCard
+                soilType="Sandy Loam"
+                confidence={0.85}
+                date="Today, 2:30 PM"
+                onPress={() => navigation.navigate('LiveAnalysis')}
+              />
+              <AnalysisCard
+                soilType="Clay Soil"
+                confidence={0.78}
+                date="Yesterday, 4:15 PM"
+                onPress={() => navigation.navigate('LiveAnalysis')}
+              />
+              <AnalysisCard
+                soilType="Fertile Soil"
+                confidence={0.92}
+                date="Mar 14, 10:30 AM"
+                onPress={() => navigation.navigate('LiveAnalysis')}
+              />
+            </View>
+          )}
+          
           {/* Cards Grid - 2 columns with minimal side padding */}
           <View style={{ 
             flexDirection: 'row', 
@@ -1479,6 +1518,25 @@ const DashboardScreen: React.FC = () => {
       >
         <MaterialCommunityIcons name={showBottomNav ? 'close' : 'menu'} size={34} color={theme.card} />
       </TouchableOpacity>
+      
+      {/* Floating Action Button for Analysis Cards */}
+      <TouchableOpacity
+        style={[
+          styles.fab,
+          { 
+            backgroundColor: theme.primary,
+            transform: [{ rotate: showAnalysisCards ? '45deg' : '0deg' }]
+          }
+        ]}
+        onPress={() => setShowAnalysisCards(!showAnalysisCards)}
+      >
+        <MaterialCommunityIcons 
+          name="plus" 
+          size={34} 
+          color="#fff" 
+        />
+      </TouchableOpacity>
+      
       {/* BottomNavBar, toggled by floating button */}
       <BottomNavBar visible={showBottomNav} onIconPress={(route) => {
         setShowBottomNav(false);
@@ -1583,6 +1641,22 @@ const styles = StyleSheet.create({
   },
   gradient: {
     flex: 1,
+  },
+  fab: {
+    position: 'absolute',
+    bottom: 92, // 12 units above navigation FAB (80 + 12)
+    right: 20,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    justifyContent: 'center',
+    alignItems: 'center',
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 6,
+    zIndex: 100,
   },
   ...sharedStyles,
   header: {

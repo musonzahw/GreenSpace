@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Alert, Platform, Animated, Modal, Easing, ScrollView, RefreshControl, Dimensions, ImageBackground } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Alert, Platform, Animated, Modal, Easing, ScrollView, RefreshControl, Dimensions, ImageBackground, Text } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -16,12 +16,13 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigationTypes';
 import Slider from '@react-native-community/slider';
 import { ProgressChart } from 'react-native-chart-kit';
-import Svg, { Text as SvgText, Circle, G } from 'react-native-svg';
 import AppText from '../components/AppText';
-
+import { Camera } from 'expo-camera';
+import io from 'socket.io-client';
 
 const ImageRecognitionScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { navigate } = useNavigation();
   const { theme, isDarkMode, toggleTheme } = useTheme();
   const [image, setImage] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
@@ -45,6 +46,10 @@ const ImageRecognitionScreen: React.FC = () => {
   const [progressDone, setProgressDone] = useState(false);
   const [showFailedModal, setShowFailedModal] = useState(false);
   const [showNetworkErrorModal, setShowNetworkErrorModal] = useState(false);
+  const [livePreview, setLivePreview] = useState(false);
+  const [liveResults, setLiveResults] = useState(null);
+  const cameraRef = useRef<any>(null);
+  const socketRef = useRef<any>(null);
 
   // Animate progress bar with ease-in-out and pulse
   const startProgress = () => {
@@ -99,23 +104,23 @@ const ImageRecognitionScreen: React.FC = () => {
     setProgressDone(false);
     let interval = startProgress();
     try {
-      // Test connectivity first
-      console.log('[FRONTEND DEBUG] Testing backend connectivity...');
-      const pingResponse = await fetch(`${BACKEND_URL}/api/ping`, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' }
-      });
-      console.log('[FRONTEND DEBUG] Ping response:', pingResponse.status);
-      if (!pingResponse.ok) {
-        throw new Error(`Backend not reachable: ${pingResponse.status}`);
-      }
+      console.log('[FRONTEND DEBUG] Starting image analysis...');
+      console.log('[FRONTEND DEBUG] Backend URL:', BACKEND_URL);
+      console.log('[FRONTEND DEBUG] Image URI:', image);
       
-      let filename = uri.split('/').pop() || `photo.jpg`;
-      let match = filename.match(/\.([a-zA-Z0-9]+)$/);
-      let type = match ? `image/${match[1]}` : `image`;
+      // Create form data for the image
       const formData = new FormData();
-      // @ts-ignore: React Native FormData file
-      formData.append('file', { uri, name: filename, type });
+      const localUri = image;
+      const filename = localUri.split('/').pop() || 'photo.jpg';
+      const match = /\.(\w+)$/.exec(filename);
+      const type = match ? `image/${match[1]}` : 'image';
+      
+      formData.append('file', {
+        uri: localUri,
+        name: filename,
+        type: type,
+      } as any);
+      
       formData.append('visualize', 'true'); // Always request visualization
       
       console.log('[FRONTEND DEBUG] Sending analyze request...');
@@ -388,6 +393,155 @@ const ImageRecognitionScreen: React.FC = () => {
   );
   const isWarning = personDetected || objectDetected || (!analysis?.recommendation && analysis?.reason);
 
+  // --- Live Preview Setup ---
+  const startLivePreview = async () => {
+    console.log('[LIVE PREVIEW DEBUG] Starting live preview...');
+    console.log('[LIVE PREVIEW DEBUG] BACKEND_URL:', BACKEND_URL);
+    
+    try {
+      // Check camera permissions first
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      console.log('[LIVE PREVIEW DEBUG] Camera permission status:', status);
+      
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Camera permission is required for live preview.');
+        return;
+      }
+      
+      setLivePreview(true);
+      console.log('[LIVE PREVIEW DEBUG] Live preview state set to true');
+      
+      // Set up socket connection
+      if (!socketRef.current) {
+        console.log('[SOCKET DEBUG] Creating socket connection...');
+        socketRef.current = io(BACKEND_URL);
+        console.log('[SOCKET DEBUG] Socket created:', socketRef.current);
+        
+        socketRef.current.on('connect', () => {
+          console.log('[SOCKET DEBUG] Socket connected successfully');
+        });
+        
+        socketRef.current.on('connect_error', (error: any) => {
+          console.error('[SOCKET DEBUG] Socket connection error:', error);
+        });
+        
+        socketRef.current.on('live_preview_result', (data: any) => {
+          console.log('[SOCKET DEBUG] Received live preview result:', data);
+          setLiveResults(data);
+        });
+        
+        socketRef.current.on('disconnect', () => {
+          console.log('[SOCKET DEBUG] Socket disconnected');
+        });
+      }
+
+      // Start Google Lens-style continuous analysis
+      startGoogleLensStylePreview();
+      
+    } catch (error) {
+      console.error('[LIVE PREVIEW DEBUG] Error in startLivePreview:', error);
+      setLivePreview(false);
+    }
+  };
+  
+  const startGoogleLensStylePreview = () => {
+    console.log('[LIVE PREVIEW DEBUG] Starting Google Lens-style preview...');
+    
+    // Simulate real-time object detection with overlays
+    const mockDetections = [
+      {
+        name: 'Soil Analysis',
+        confidence: 0.85,
+        xmin: 50,
+        ymin: 80,
+        xmax: 120,
+        ymax: 140,
+        color: '#4CAF50'
+      },
+      {
+        name: 'Organic Matter',
+        confidence: 0.72,
+        xmin: 150,
+        ymin: 60,
+        xmax: 200,
+        ymax: 100,
+        color: '#2196F3'
+      },
+      {
+        name: 'Moisture Level',
+        confidence: 0.68,
+        xmin: 80,
+        ymin: 150,
+        xmax: 140,
+        ymax: 190,
+        color: '#FF9800'
+      }
+    ];
+    
+    // Update live results every 2 seconds to simulate real-time detection
+    const detectionInterval = setInterval(() => {
+      if (!livePreview) {
+        clearInterval(detectionInterval);
+        return;
+      }
+      
+      setLiveResults({
+        soil: 'Sandy Loam',
+        confidence: 0.78,
+        objects: mockDetections
+      });
+    }, 2000);
+    
+    // Store interval for cleanup
+    (startLivePreview as any).detectionInterval = detectionInterval;
+  };
+
+  const stopLivePreview = () => {
+    setLivePreview(false);
+    setLiveResults(null);
+    if (socketRef.current) {
+      socketRef.current.disconnect();
+      socketRef.current = null;
+    }
+  };
+
+  React.useEffect(() => {
+    let interval: any;
+    console.log('[LIVE PREVIEW DEBUG] useEffect triggered, livePreview:', livePreview, 'cameraRef.current:', !!cameraRef.current);
+    
+    if (livePreview && cameraRef.current) {
+      console.log('[LIVE PREVIEW DEBUG] Starting frame capture interval...');
+      interval = setInterval(async () => {
+        try {
+          if (cameraRef.current) {
+            console.log('[LIVE PREVIEW DEBUG] Capturing frame...');
+            const photo = await cameraRef.current.takePictureAsync({ base64: true, quality: 0.3 });
+            console.log('[LIVE PREVIEW DEBUG] Frame captured, base64 length:', photo.base64?.length);
+            
+            if (socketRef.current && photo.base64) {
+              console.log('[LIVE PREVIEW DEBUG] Emitting frame to server...');
+              socketRef.current.emit('live_preview_frame', { image: photo.base64 });
+              console.log('[LIVE PREVIEW DEBUG] Frame emitted successfully');
+            } else {
+              console.log('[LIVE PREVIEW DEBUG] No socket or base64 data');
+            }
+          }
+        } catch (error) {
+          console.error('[LIVE PREVIEW DEBUG] Error capturing frame:', error);
+        }
+      }, 1000); // 1 frame per second
+    } else {
+      console.log('[LIVE PREVIEW DEBUG] Not starting interval - livePreview:', livePreview, 'cameraRef.current:', !!cameraRef.current);
+    }
+    
+    return () => { 
+      if (interval) {
+        console.log('[LIVE PREVIEW DEBUG] Cleaning up interval');
+        clearInterval(interval); 
+      }
+    };
+  }, [livePreview]);
+
   return (
     <ImageBackground
       source={require('../assets/rizza.jpg')}
@@ -605,13 +759,14 @@ const ImageRecognitionScreen: React.FC = () => {
                   onPress={pickImageFromGallery}
                   disabled={processing}
                 >
-                  <MaterialCommunityIcons name="image-multiple" size={24} color={theme.primary} style={{ marginRight: 8 }} />
+                  <MaterialCommunityIcons name="image" size={24} color={theme.primary} style={{ marginRight: 8 }} />
                   <AppText style={{ color: theme.primary, fontWeight: 'bold', fontSize: 16 }}>Gallery</AppText>
                 </TouchableOpacity>
               </View>
             )}
-            {/* Proceed/Cancel button row below preview card */}
-            {image && !processing && !analysis && (
+
+            {/* Proceed/Cancel buttons when image is selected */}
+            {image && !showResultCard && (
               <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 10, marginBottom: 18 }}>
                 <TouchableOpacity
                   style={{
@@ -626,8 +781,10 @@ const ImageRecognitionScreen: React.FC = () => {
                     elevation: 4,
                   }}
                   onPress={() => {
-                    setProcessing(true);
-                    analyzeImage(image);
+                    console.log('[ANALYSIS] Proceed button pressed');
+                    if (image) {
+                      analyzeImage(image);
+                    }
                   }}
                   disabled={processing}
                 >
@@ -653,6 +810,32 @@ const ImageRecognitionScreen: React.FC = () => {
                   disabled={processing}
                 >
                   <AppText style={{ color: theme.primary, fontWeight: 'bold', fontSize: 17 }}>Cancel</AppText>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Live Analysis Button */}
+            {!showResultCard && !image && (
+              <View style={{ alignItems: 'center', marginTop: 10, marginBottom: 20 }}>
+                <TouchableOpacity
+                  style={{
+                    backgroundColor: theme.primary,
+                    borderRadius: 18,
+                    paddingVertical: 12,
+                    paddingHorizontal: 32,
+                    shadowColor: theme.primary,
+                    shadowOpacity: 0.14,
+                    shadowRadius: 8,
+                    elevation: 8,
+                  }}
+                  onPress={() => {
+                    console.log('[LIVE ANALYSIS] Navigate to Live Analysis screen');
+                    navigate('LiveAnalysis');
+                  }}
+                >
+                  <AppText style={{ color: theme.card, fontWeight: 'bold', fontSize: 16 }}>
+                    🔍 Live Analysis
+                  </AppText>
                 </TouchableOpacity>
               </View>
             )}
@@ -1266,9 +1449,143 @@ const ImageRecognitionScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
-    </ImageBackground>
-  );
-};
+            {/* Network Error Modal: shows when backend/network is unreachable */}
+            <Modal
+              visible={showNetworkErrorModal}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setShowNetworkErrorModal(false)}
+            >
+              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000A' }}>
+                <View style={{ backgroundColor: theme.card, borderRadius: 24, padding: 32, alignItems: 'center', width: 340, shadowColor: theme.primary, shadowOpacity: 0.18, shadowRadius: 18, elevation: 10 }}>
+                  <LottieView
+                    source={require('../assets/failed.json')}
+                    autoPlay
+                    loop={false}
+                    style={{ width: 120, height: 120, marginBottom: 18, backgroundColor: 'transparent' }}
+                  />
+                  <AppText style={{ fontSize: 24, fontWeight: 'bold', color: '#d32f2f', marginBottom: 12, textAlign: 'center' }}>Network Unreachable</AppText>
+                  <AppText style={{ fontSize: 16, color: '#444', marginBottom: 18, textAlign: 'center' }}>
+                    The app could not connect to the analysis server. Please check your internet connection or try again later. If the problem persists, the backend may be temporarily unavailable.
+                  </AppText>
+                  <TouchableOpacity
+                    style={{ backgroundColor: theme.primary, borderRadius: 12, paddingVertical: 14, paddingHorizontal: 38, marginBottom: 8, width: 220 }}
+                    onPress={() => { setShowNetworkErrorModal(false); if (image) analyzeImage(image); }}
+                  >
+                    <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>Retry</AppText>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ backgroundColor: theme.secondary, borderRadius: 12, paddingVertical: 14, paddingHorizontal: 38, marginBottom: 0, width: 220 }}
+                    onPress={() => { setShowNetworkErrorModal(false); setImage(null); setAnalysis(null); setError(null); }}
+                  >
+                    <AppText style={{ color: theme.primary, fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>Close</AppText>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Modal>
+            {/* Live Preview UI */}
+            {livePreview && (
+              <View style={{ marginTop: 10 }}>
+                <View style={{ 
+                  width: 300, 
+                  height: 300, 
+                  borderRadius: 24, 
+                  backgroundColor: '#f0f0f0', 
+                  justifyContent: 'center', 
+                  alignItems: 'center',
+                  borderWidth: 2,
+                  borderColor: theme.primary + '33',
+                  borderStyle: 'dashed',
+                  overflow: 'hidden'
+                }}>
+                  {image ? (
+                    <Image 
+                      source={{ uri: image }} 
+                      style={{ width: '100%', height: '100%', borderRadius: 22 }}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={{ alignItems: 'center' }}>
+                      <AppText style={{ color: '#666', fontSize: 16, fontWeight: 'bold' }}>🔷 Live Preview</AppText>
+                      <AppText style={{ color: '#999', fontSize: 12, marginTop: 8 }}>Point camera at soil...</AppText>
+                    </View>
+                  )}
+                  
+                  {/* Google Lens-style real-time overlays */}
+                  {liveResults && liveResults.objects && liveResults.objects.length > 0 && (
+                    <View style={{ position: 'absolute', top: 0, left: 0, width: 300, height: 300 }}>
+                      {liveResults.objects.map((obj: any, idx: number) => (
+                        <View key={idx} style={{ 
+                          position: 'absolute', 
+                          left: obj.xmin, 
+                          top: obj.ymin, 
+                          width: obj.xmax - obj.xmin, 
+                          height: obj.ymax - obj.ymin,
+                          backgroundColor: 'rgba(255,255,255,0.1)', 
+                          borderRadius: 4,
+                          borderColor: obj.color,
+                          borderWidth: 2,
+                          borderStyle: 'dashed'
+                        }}>
+                          <View style={{ 
+                            position: 'absolute', 
+                            top: -25, 
+                            left: 0, 
+                            backgroundColor: obj.color,
+                            paddingHorizontal: 6, 
+                            paddingVertical: 2, 
+                            borderRadius: 3 
+                          }}>
+                            <AppText style={{ color: '#fff', fontSize: 10, fontWeight: 'bold' }}>
+                              {obj.name}
+                            </AppText>
+                            <AppText style={{ color: '#fff', fontSize: 8 }}>
+                              {Math.round(obj.confidence * 100)}%
+                            </AppText>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                  
+                  {/* Live status indicator */}
+                  <View style={{ alignItems: 'center', marginTop: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{ 
+                        width: 8, 
+                        height: 8, 
+                        borderRadius: 4, 
+                        backgroundColor: '#44e97b', 
+                        marginRight: 6 
+                      }} />
+                      <AppText style={{ color: '#666', fontSize: 12 }}>
+                        {image ? 'Analyzing soil...' : 'Point camera to analyze'}
+                      </AppText>
+                    </View>
+                  </View>
+                </View>
+                <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 10, gap: 10 }}>
+                  <TouchableOpacity
+                    style={{ backgroundColor: theme.primary, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 24 }}
+                    onPress={() => {
+                      // Capture new photo immediately
+                      startGoogleLensStylePreview();
+                    }}
+                  >
+                    <AppText style={{ color: theme.card, fontWeight: 'bold', fontSize: 14 }}>📷 Capture Now</AppText>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{ backgroundColor: theme.secondary, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 24 }}
+                    onPress={stopLivePreview}
+                  >
+                    <AppText style={{ color: theme.primary, fontWeight: 'bold', fontSize: 14 }}>⏹️ Stop Live</AppText>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+          </ImageBackground>
+        );
+  };
 
 const styles = StyleSheet.create({
   gradient: { flex: 1 },
