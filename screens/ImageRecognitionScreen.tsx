@@ -192,6 +192,7 @@ const ImageRecognitionScreen: React.FC = () => {
       } as any);
       
       formData.append('visualize', 'true'); // Always request visualization
+      formData.append('multi_layer', 'true'); // Enable multi-layer analysis
       
       console.log('[FRONTEND DEBUG] Sending analyze request...');
       const response = await fetch(`${BACKEND_URL}/analyze`, {
@@ -639,6 +640,9 @@ const ImageRecognitionScreen: React.FC = () => {
           'Content-Type': 'multipart/form-data',
         },
       });
+      
+      // Add multi_layer parameter for enhanced analysis
+      formData.append('multi_layer', 'true');
 
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
@@ -1451,6 +1455,17 @@ const ImageRecognitionScreen: React.FC = () => {
                     >
                       <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
                         View Phase 1 Details
+                      </AppText>
+                    </TouchableOpacity>
+                  )}
+                  {/* Multi-Layer Analysis Button */}
+                  {analysis?.multi_layer_analysis && (
+                    <TouchableOpacity
+                      style={{ backgroundColor: '#1a2f1a', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 38, marginBottom: 8, width: 220, borderWidth: 1, borderColor: '#44e97b' }}
+                      onPress={() => navigation.navigate('MultiLayerAnalysis', { analysis })}
+                    >
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
+                        🌱 Multi-Layer Analysis
                       </AppText>
                     </TouchableOpacity>
                   )}

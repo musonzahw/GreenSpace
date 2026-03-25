@@ -39,4 +39,5 @@ export type RootStackParamList = {
   CompareScans: { scans: any[] };
   WebViewScreen: { url: string };
   FAQ: undefined;
+  MultiLayerAnalysis: { analysis: any };
 };

@@ -43,6 +43,7 @@ import ScansScreen from './screens/ScansScreen';
 import CompareScansScreen from './screens/CompareScansScreen';
 import WebViewScreen from './screens/WebViewScreen';
 import FaqScreen from './screens/FaqScreen';
+import MultiLayerAnalysisScreen from './screens/MultiLayerAnalysisScreen';
 import { RootStackParamList } from './navigationTypes';
 
 // Remove RootStackParamList definition from this file
@@ -225,6 +226,7 @@ function ThemedApp({ isAuthenticated, setIsAuthenticated, loading }: { isAuthent
         <Stack.Screen name="CompareScans" component={require('./screens/CompareScansScreen').default} />
         <Stack.Screen name="WebViewScreen" component={require('./screens/WebViewScreen').default} />
         <Stack.Screen name="FAQ" component={FaqScreen} options={{ title: 'FAQ' }} />
+        <Stack.Screen name="MultiLayerAnalysis" component={MultiLayerAnalysisScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );
