@@ -1,15 +1,15 @@
-import React, { useState, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Alert, Platform, Animated, Modal, Easing, ScrollView, RefreshControl, Dimensions, ImageBackground, Text } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Animated, Dimensions, Share, Alert, Image, ImageBackground, Easing, Modal, RefreshControl } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
-import { useTheme } from '../ThemeContext';
-import { BACKEND_URL } from '@env';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Print from 'expo-print';
 import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system';
+import { useNavigation } from '@react-navigation/native';
+import { useTheme } from '../ThemeContext';
+import { BACKEND_URL } from '@env';
 import LottieView from 'lottie-react-native';
 import { supabase } from '../supabaseClient';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -33,15 +33,28 @@ const ImageRecognitionScreen: React.FC = () => {
   const [showResultCard, setShowResultCard] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [enlargeModalVisible, setEnlargeModalVisible] = useState(false);
+  const [showDisclaimerModal, setShowDisclaimerModal] = useState(false);
+  const [hasSeenDisclaimer, setHasSeenDisclaimer] = useState(false);
+  const [multiDepthMode, setMultiDepthMode] = useState(false);
+  const [depthImages, setDepthImages] = useState({
+    surface: null,
+    depth_2in: null,
+    depth_6in: null,
+    depth_12in: null
+  });
+  const [uploadProgress, setUploadProgress] = useState({
+    surface: 0,
+    depth_2in: 0,
+    depth_6in: 0,
+    depth_12in: 0
+  });
   const [showRateLimitModal, setShowRateLimitModal] = useState(false);
   const [sliderValue, setSliderValue] = useState(0.5);
   const [showSlider, setShowSlider] = useState(false);
   const progressAnim = useRef(new Animated.Value(0)).current;
-  // --- NEW: For pulsing effect and animated dots ---
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const [dotStep, setDotStep] = useState(0);
   const dotIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  // --- NEW: Track backend and progress completion ---
   const [backendDone, setBackendDone] = useState(false);
   const [progressDone, setProgressDone] = useState(false);
   const [showFailedModal, setShowFailedModal] = useState(false);
@@ -50,8 +63,65 @@ const ImageRecognitionScreen: React.FC = () => {
   const [liveResults, setLiveResults] = useState(null);
   const cameraRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
+  const [showEnhancedDetails, setShowEnhancedDetails] = useState(false);
+  const sheetAnim = useRef(new Animated.Value(0)).current;
 
-  // Animate progress bar with ease-in-out and pulse
+  // Image picker functions
+  const pickImageFromGallery = async () => {
+    console.log('[DEBUG] pickImageFromGallery called');
+    setResult(null);
+    setAnalysis(null);
+    setError(null);
+    
+    // Show disclaimer only on first scan
+    if (!hasSeenDisclaimer) {
+      console.log('[DEBUG] Showing disclaimer modal');
+      setShowDisclaimerModal(true);
+    } else {
+      console.log('[DEBUG] Proceeding to image picker');
+      // Proceed directly to image picker
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Media library permission is required.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 1,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        console.log('[DEBUG] Image selected:', result.assets[0].uri);
+        setImage(result.assets[0].uri);
+        setResult(null);
+        setAnalysis(null);
+        setError(null);
+      }
+    }
+  };
+
+  const pickImageFromCamera = async () => {
+    setResult(null);
+    setAnalysis(null);
+    setError(null);
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission required', 'Camera permission is required.');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
+      allowsEditing: true,
+      aspect: [4, 3],
+    });
+    if (!result.canceled && result.assets && result.assets.length > 0) {
+      setImage(result.assets[0].uri);
+      setResult(null);
+      setAnalysis(null);
+      setError(null);
+    }
+  };
+
   const startProgress = () => {
     setProgress(0);
     progressAnim.setValue(0);
@@ -137,6 +207,7 @@ const ImageRecognitionScreen: React.FC = () => {
         throw new Error(`Server error: ${response.status} - ${text}`);
       }
       const result = await response.json();
+      console.log('[FRONTEND DEBUG] Analysis result:', JSON.stringify(result, null, 2));
       // --- Custom handling for unidentified category ---
       if (
         result.reason === 'Failed to analyse image. Unidentified category.' ||
@@ -160,8 +231,8 @@ const ImageRecognitionScreen: React.FC = () => {
         errorMsg = 'You have reached the maximum number of analysis attempts allowed per hour. Please wait and try again later.';
         setShowRateLimitModal(true);
         setProcessing(false); // Stop analysis
-        setProgressDone(false); // Prevent scan complete modal
-        setBackendDone(false); // Prevent scan complete modal
+        setProgressDone(false); 
+        setBackendDone(false); 
         if (dotIntervalRef.current) clearInterval(dotIntervalRef.current); // Stop animated dots
       } else if (
         e &&
@@ -337,45 +408,277 @@ const ImageRecognitionScreen: React.FC = () => {
     }
   };
 
-  const pickImageFromGallery = async () => {
-    setResult(null);
-    setAnalysis(null);
-    setError(null);
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permission required', 'Media library permission is required.');
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 1,
-    });
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      setImage(result.assets[0].uri);
-      setResult(null);
-      setAnalysis(null);
-      setError(null);
+  // --- Soil Type Display Function ---
+  const getSoilTypeDisplay = (cnnLabel: string, soilType: string) => {
+    // Use CNN prediction for more accurate soil type display
+    if (cnnLabel === 'barren') return 'Barren Soil';
+    if (cnnLabel === 'semi-vegetative') return 'Semi-Vegetative Soil';
+    if (cnnLabel === 'suspected-fertile') return 'Fertile Soil';
+    if (cnnLabel === 'vegetative') return 'Vegetative Soil';
+    
+    // Fallback to backend soil type
+    return soilType ? soilType.charAt(0).toUpperCase() + soilType.slice(1) : 'Unknown';
+  };
+
+  // --- Fertility Level Display Function ---
+  const getFertilityLevel = (fertility: number) => {
+    if (fertility >= 60) return 'High Fertility';
+    if (fertility >= 40) return 'Medium Fertility';
+    if (fertility >= 20) return 'Moderate Fertility';
+    return 'Low Fertility';
+  };
+
+  // --- Color Scheme Function ---
+  const getSoilColorScheme = (cnnLabel: string) => {
+    switch (cnnLabel) {
+      case 'suspected-fertile':
+      case 'vegetative':
+        return {
+          primary: '#44e97b',    // Green
+          accent: '#44e97b33',
+          text: '#44e97b',
+          bg: '#1a2f1a'
+        };
+      case 'semi-vegetative':
+        return {
+          primary: '#e9e944',    // Yellow
+          accent: '#e9e94433',
+          text: '#e9e944',
+          bg: '#2f2f1a'
+        };
+      case 'barren':
+        return {
+          primary: '#e94444',    // Red
+          accent: '#e9444433',
+          text: '#e94444',
+          bg: '#2f1a1a'
+        };
+      default:
+        return {
+          primary: '#44e97b',    // Default green
+          accent: '#44e97b33',
+          text: '#44e97b',
+          bg: '#1a1f1f'
+        };
     }
   };
 
-  const pickImageFromCamera = async () => {
-    setResult(null);
-    setAnalysis(null);
-    setError(null);
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permission required', 'Camera permission is required.');
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      quality: 1,
+  // --- Sheet Animation Functions ---
+  const openSheet = () => {
+    setShowEnhancedDetails(true);
+    Animated.timing(sheetAnim, {
+      toValue: 1,
+      duration: 300,
+      easing: Easing.out(Easing.ease),
+      useNativeDriver: false,
+    }).start();
+  };
+
+  const closeSheet = () => {
+    Animated.timing(sheetAnim, {
+      toValue: 0,
+      duration: 250,
+      easing: Easing.in(Easing.ease),
+      useNativeDriver: false,
+    }).start(() => {
+      setShowEnhancedDetails(false);
     });
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      setImage(result.assets[0].uri);
-      setResult(null);
-      setAnalysis(null);
-      setError(null);
+  };
+
+  // --- Sheet Style ---
+  const sheetStyle = {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: Dimensions.get('window').height * 0.75, // 75% of screen height
+    backgroundColor: isDarkMode ? theme.card : '#1a1f1f',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 15,
+    zIndex: 1001,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    transform: [
+      {
+        translateY: sheetAnim.interpolate({
+          inputRange: [0, 1],
+          outputRange: [Dimensions.get('window').height * 0.75, 0],
+        }),
+      },
+    ],
+  };
+
+  const startScanningAfterDisclaimer = async () => {
+    setShowDisclaimerModal(false);
+    setHasSeenDisclaimer(true); // Mark disclaimer as seen
+    
+    // Save to persistent storage
+    try {
+      await AsyncStorage.setItem('@has_seen_disclaimer', 'true');
+    } catch (error) {
+      console.log('Error saving disclaimer status:', error);
+    }
+    
+    if (multiDepthMode) {
+      // Multi-depth mode - pick multiple images
+      await pickMultiDepthImages();
+    } else {
+      // Single image mode - proceed as before
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Media library permission is required.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 1,
+      });
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setImage(result.assets[0].uri);
+        setResult(null);
+        setAnalysis(null);
+        setError(null);
+      }
+    }
+  };
+
+  const pickMultiDepthImages = async () => {
+    const depthLabels = {
+      surface: 'Surface (0-2 inches)',
+      depth_2in: 'Shallow (2-6 inches)', 
+      depth_6in: 'Medium (6-12 inches)',
+      depth_12in: 'Deep (12+ inches)'
+    };
+
+    const newDepthImages = { ...depthImages };
+    const newUploadProgress = { ...uploadProgress };
+
+    for (const [depthKey, label] of Object.entries(depthLabels)) {
+      try {
+        // Reset progress for this depth
+        setUploadProgress(prev => ({ ...prev, [depthKey]: 0 }));
+        
+        Alert.alert(
+          `Multi-Depth Analysis`,
+          `Please select image for ${label}`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { 
+              text: 'Select Image', 
+              onPress: async () => {
+                const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+                if (status !== 'granted') {
+                  Alert.alert('Permission required', 'Media library permission is required.');
+                  return;
+                }
+                
+                const result = await ImagePicker.launchImageLibraryAsync({
+                  mediaTypes: ImagePicker.MediaTypeOptions.Images,
+                  quality: 1,
+                });
+                
+                if (!result.canceled && result.assets && result.assets.length > 0) {
+                  newDepthImages[depthKey as keyof typeof depthImages] = result.assets[0].uri;
+                  setDepthImages(newDepthImages);
+                  
+                  // Simulate upload progress
+                  let progress = 0;
+                  const progressInterval = setInterval(() => {
+                    progress += 10;
+                    setUploadProgress(prev => ({ ...prev, [depthKey]: progress }));
+                    if (progress >= 100) {
+                      clearInterval(progressInterval);
+                    }
+                  }, 100);
+                }
+              }
+            }
+          ]
+        );
+      } catch (error) {
+        console.error(`Error picking ${depthKey} image:`, error);
+        Alert.alert('Error', `Failed to select ${label} image`);
+      }
+    }
+
+    // Check if all images are selected
+    const allSelected = Object.values(newDepthImages).every(img => img !== null);
+    if (allSelected) {
+      await analyzeMultiDepthImages(newDepthImages);
+    }
+  };
+
+  const analyzeMultiDepthImages = async (images) => {
+    setProcessing(true);
+    setError(null);
+    setProgress(0);
+    
+    try {
+      const formData = new FormData();
+      
+      // Add all depth images
+      Object.entries(images).forEach(([depthKey, imageUri]) => {
+        if (imageUri) {
+          const uri = imageUri;
+          const name = uri.split('/').pop();
+          formData.append(depthKey, {
+            uri,
+            name: `${depthKey}_${name}`,
+            type: 'image/jpeg',
+          } as any);
+        }
+      });
+
+      const response = await fetch(`${BACKEND_URL}/analyze`, {
+        method: 'POST',
+        body: formData,
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const result = await response.json();
+      console.log('[FRONTEND DEBUG] Multi-depth analysis result:', JSON.stringify(result, null, 2));
+      
+      setAnalysis(result);
+      setBackendDone(true);
+      
+      // Show scan complete modal
+      setShowScanModal(true);
+      
+    } catch (error) {
+      console.error('Multi-depth analysis error:', error);
+      setError('Failed to analyze multi-depth images. Please try again.');
+      setShowFailedModal(true);
+    } finally {
+      setProcessing(false);
+      setProgress(0);
+    }
+  };
+
+  const toggleMultiDepthMode = () => {
+    setMultiDepthMode(!multiDepthMode);
+    // Reset depth images when toggling
+    if (!multiDepthMode) {
+      setDepthImages({
+        surface: null,
+        depth_2in: null,
+        depth_6in: null,
+        depth_12in: null
+      });
+      setUploadProgress({
+        surface: 0,
+        depth_2in: 0,
+        depth_6in: 0,
+        depth_12in: 0
+      });
     }
   };
 
@@ -765,6 +1068,83 @@ const ImageRecognitionScreen: React.FC = () => {
               </View>
             )}
 
+            {/* Multi-Depth Mode Toggle */}
+            <View style={{ alignItems: 'center', marginTop: 10, marginBottom: 10 }}>
+              <TouchableOpacity
+                style={{
+                  backgroundColor: multiDepthMode ? '#44e97b' : theme.secondary,
+                  borderRadius: 20,
+                  paddingVertical: 10,
+                  paddingHorizontal: 20,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  shadowColor: multiDepthMode ? '#44e97b' : theme.primary,
+                  shadowOpacity: 0.2,
+                  shadowRadius: 8,
+                  elevation: 4,
+                }}
+                onPress={toggleMultiDepthMode}
+                disabled={processing}
+              >
+                <MaterialCommunityIcons 
+                  name={multiDepthMode ? "layers-triple" : "layers"} 
+                  size={20} 
+                  color={multiDepthMode ? '#fff' : theme.primary} 
+                  style={{ marginRight: 8 }} 
+                />
+                <AppText style={{ 
+                  color: multiDepthMode ? '#fff' : theme.primary, 
+                  fontWeight: 'bold', 
+                  fontSize: 14 
+                }}>
+                  {multiDepthMode ? 'Multi-Depth Mode ON' : 'Multi-Depth Mode OFF'}
+                </AppText>
+              </TouchableOpacity>
+              {multiDepthMode && (
+                <View>
+                  <AppText style={{ color: '#666', fontSize: 12, marginTop: 5, textAlign: 'center' }}>
+                    Analyze soil at multiple depths for comprehensive insights
+                  </AppText>
+                </View>
+              )}
+            </View>
+
+            {/* Multi-Depth Progress Indicators */}
+            {multiDepthMode && Object.entries(depthImages).map(([depthKey, imageUri]) => (
+              <View key={depthKey} style={{ marginBottom: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 5 }}>
+                  <AppText style={{ color: theme.text, fontSize: 12, marginRight: 10 }}>
+                    {depthKey === 'surface' ? 'Surface (0-2in)' : 
+                     depthKey === 'depth_2in' ? 'Shallow (2-6in)' :
+                     depthKey === 'depth_6in' ? 'Medium (6-12in)' : 'Deep (12in+)'}
+                  </AppText>
+                  <AppText style={{ 
+                    color: imageUri ? '#44e97b' : '#999', 
+                    fontSize: 10,
+                    fontWeight: 'bold'
+                  }}>
+                    {imageUri ? '✓ Selected' : 'Pending'}
+                  </AppText>
+                </View>
+                {uploadProgress[depthKey as keyof typeof uploadProgress] > 0 && (
+                  <View style={{
+                    width: '100%',
+                    height: 4,
+                    backgroundColor: '#333',
+                    borderRadius: 2,
+                    overflow: 'hidden',
+                  }}>
+                    <Animated.View style={{
+                      width: `${uploadProgress[depthKey as keyof typeof uploadProgress]}%`,
+                      height: '100%',
+                      backgroundColor: '#44e97b',
+                      borderRadius: 2,
+                    }} />
+                  </View>
+                )}
+              </View>
+            ))}
+
             {/* Proceed/Cancel buttons when image is selected */}
             {image && !showResultCard && (
               <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 10, marginBottom: 18 }}>
@@ -1063,6 +1443,17 @@ const ImageRecognitionScreen: React.FC = () => {
                   >
                     <AppText style={{ color: theme.primary, fontWeight: 'bold', fontSize: 18, textAlign: 'center' }}>Share as PDF</AppText>
                   </TouchableOpacity>
+                  {/* View More Details Button */}
+                  {analysis?.enhanced_soil_analysis && (
+                    <TouchableOpacity
+                      style={{ backgroundColor: '#232b2f', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 38, marginBottom: 8, width: 220, borderWidth: 1, borderColor: '#44e97b55' }}
+                      onPress={openSheet}
+                    >
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
+                        View Phase 1 Details
+                      </AppText>
+                    </TouchableOpacity>
+                  )}
                 </Animated.View>
               );
             })()}
@@ -1181,6 +1572,54 @@ const ImageRecognitionScreen: React.FC = () => {
             >
               <MaterialCommunityIcons name="history" size={28} color={theme.card} />
             </TouchableOpacity>
+
+            {/* Disclaimer Modal */}
+            <Modal
+              visible={showDisclaimerModal}
+              transparent
+              animationType="fade"
+              onRequestClose={() => setShowDisclaimerModal(false)}
+            >
+              <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000A' }}>
+                <View style={{
+                  backgroundColor: theme.card,
+                  borderRadius: 20,
+                  padding: 30,
+                  margin: 20,
+                  maxWidth: 350,
+                  alignItems: 'center',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: 0.25,
+                  shadowRadius: 10,
+                  elevation: 5,
+                }}>
+                  <MaterialCommunityIcons name="information" size={48} color={theme.primary} style={{ marginBottom: 15 }} />
+                  <AppText style={{ color: theme.text, fontSize: 18, fontWeight: 'bold', textAlign: 'center', marginBottom: 15 }}>
+                    Soil Analysis Disclaimer
+                  </AppText>
+                  <AppText style={{ color: theme.text, fontSize: 14, textAlign: 'center', marginBottom: 20, lineHeight: 20 }}>
+                    Some soil analysis results may vary based on environmental factors. This analysis provides guidance but should not replace professional soil testing.
+                  </AppText>
+                  <TouchableOpacity
+                    style={{
+                      backgroundColor: theme.primary,
+                      borderRadius: 25,
+                      paddingVertical: 12,
+                      paddingHorizontal: 30,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                    }}
+                    onPress={startScanningAfterDisclaimer}
+                  >
+                    <MaterialCommunityIcons name="camera" size={20} color="#fff" style={{ marginRight: 8 }} />
+                    <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16 }}>
+                      Start Scanning
+                    </AppText>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </Modal>
 
             {/* Scan Complete Modal: Always appears after successful scan */}
             <Modal
@@ -1317,6 +1756,320 @@ const ImageRecognitionScreen: React.FC = () => {
           </View>
         </View>
       </ScrollView>
+
+      {/* Phase 1 Details Bottom Sheet */}
+      {showEnhancedDetails && (
+        <>
+          {/* Overlay */}
+          <TouchableOpacity
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              backgroundColor: '#00000066',
+              zIndex: 1000,
+            }}
+            activeOpacity={1}
+            onPress={closeSheet}
+          />
+          
+          {/* Sheet Container */}
+          <Animated.View
+            style={[
+              sheetStyle,
+              { backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg }
+            ]}
+          >
+            {/* Sheet Header */}
+            <View style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              padding: 20,
+              borderBottomWidth: 1,
+              borderBottomColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').accent,
+            }}>
+              <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 18 }}>
+                🧪 Phase 1 Soil Analysis
+              </AppText>
+              <TouchableOpacity
+                style={{ padding: 4 }}
+                onPress={closeSheet}
+              >
+                <MaterialCommunityIcons name="close" size={24} color={getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text} />
+              </TouchableOpacity>
+            </View>
+
+          {/* Sheet Content */}
+          <ScrollView style={{ flex: 1, padding: 20 }} showsVerticalScrollIndicator={false}>
+              {/* Scanned Image */}
+              <View style={{ marginBottom: 20 }}>
+                <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                  Scanned Image
+                </AppText>
+                <Image
+                  source={image ? { uri: image } : undefined}
+                  style={{
+                    width: '100%',
+                    height: 200,
+                    borderRadius: 12,
+                    backgroundColor: '#232b2f',
+                  }}
+                  resizeMode="cover"
+                />
+              </View>
+
+              {/* Soil Classification */}
+              <View style={{ marginBottom: 20 }}>
+                <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                  Classification Scores
+                </AppText>
+                <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                  {Object.entries(analysis?.enhanced_soil_analysis?.classification_scores || {}).map(([soilType, score]) => (
+                    <View key={soilType} style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14, textTransform: 'capitalize' }}>
+                        {soilType}
+                      </AppText>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <View style={{
+                          width: 60,
+                          height: 6,
+                          backgroundColor: '#333',
+                          borderRadius: 3,
+                          marginRight: 8,
+                          overflow: 'hidden',
+                        }}>
+                          <View style={{
+                            width: `${(score as number) * 100}%`,
+                            height: '100%',
+                            backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').primary,
+                            borderRadius: 3,
+                          }} />
+                        </View>
+                        <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14, minWidth: 40 }}>
+                          {(score as number).toFixed(3)}
+                        </AppText>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </View>
+
+              {/* Soil Type Information */}
+              <View style={{ marginBottom: 20 }}>
+                <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                  Soil Type Analysis
+                </AppText>
+                <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Detected Type:</AppText>
+                    <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                      {getSoilTypeDisplay(analysis?.cnn_soil_pred_label, analysis?.enhanced_soil_analysis?.soil_type)}
+                    </AppText>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Confidence:</AppText>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{
+                        width: 60,
+                        height: 6,
+                        backgroundColor: '#333',
+                        borderRadius: 3,
+                        marginRight: 8,
+                        overflow: 'hidden',
+                      }}>
+                        <View style={{
+                          width: `${(analysis?.enhanced_soil_analysis?.confidence || 0) * 100}%`,
+                          height: '100%',
+                          backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').primary,
+                          borderRadius: 3,
+                        }} />
+                      </View>
+                      <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14, minWidth: 40 }}>
+                        {((analysis?.enhanced_soil_analysis?.confidence || 0) * 100).toFixed(1)}%
+                      </AppText>
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              {/* Soil Composition */}
+              <View style={{ marginBottom: 20 }}>
+                <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                  Soil Composition
+                </AppText>
+                <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Sandy Loam:</AppText>
+                    <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14 }}>
+                      {((analysis?.enhanced_soil_analysis?.classification_scores?.sandy || 0) * 100).toFixed(1)}%
+                    </AppText>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Clay:</AppText>
+                    <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14 }}>
+                      {((analysis?.enhanced_soil_analysis?.classification_scores?.clay || 0) * 100).toFixed(1)}%
+                    </AppText>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Loam:</AppText>
+                    <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14 }}>
+                      {((analysis?.enhanced_soil_analysis?.classification_scores?.loam || 0) * 100).toFixed(1)}%
+                    </AppText>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Sandy:</AppText>
+                    <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14 }}>
+                      {((analysis?.enhanced_soil_analysis?.classification_scores?.sandy || 0) * 100).toFixed(1)}%
+                    </AppText>
+                  </View>
+                </View>
+              </View>
+
+              {/* Fertility Information */}
+              <View style={{ marginBottom: 20 }}>
+                <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                  Fertility Analysis
+                </AppText>
+                <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Level:</AppText>
+                    <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                      {getFertilityLevel(Number(analysis?.fertility) || 0)}
+                    </AppText>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Confidence:</AppText>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <View style={{
+                        width: 60,
+                        height: 6,
+                        backgroundColor: '#333',
+                        borderRadius: 3,
+                        marginRight: 8,
+                        overflow: 'hidden',
+                      }}>
+                        <View style={{
+                          width: `${Math.min(100, Number(analysis?.fertility) || 0)}%`,
+                          height: '100%',
+                          backgroundColor: '#44e97b',
+                          borderRadius: 3,
+                        }} />
+                      </View>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14, minWidth: 40 }}>
+                        {Number(analysis?.fertility || 0).toFixed(1)}%
+                      </AppText>
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              {/* Color Features */}
+              {analysis?.enhanced_soil_analysis?.color_features && (
+                <View style={{ marginBottom: 20 }}>
+                  <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                    Color Analysis
+                  </AppText>
+                  <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Avg Lightness:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.color_features.avg_lightness?.toFixed(2)}
+                      </AppText>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Color Variance:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.color_features.color_variance?.toFixed(2)}
+                      </AppText>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Avg Saturation:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.color_features.avg_saturation?.toFixed(2)}
+                      </AppText>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* Texture Features */}
+              {analysis?.enhanced_soil_analysis?.texture_features && (
+                <View style={{ marginBottom: 20 }}>
+                  <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                    Texture Analysis
+                  </AppText>
+                  <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Contrast:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.texture_features.contrast?.toFixed(3)}
+                      </AppText>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Entropy:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.texture_features.entropy?.toFixed(3)}
+                      </AppText>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Homogeneity:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.texture_features.homogeneity?.toFixed(3)}
+                      </AppText>
+                    </View>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>Energy:</AppText>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
+                        {analysis.enhanced_soil_analysis.texture_features.energy?.toFixed(3)}
+                      </AppText>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* CNN Probability */}
+              {analysis?.cnn_soil_pred_prob && (
+                <View style={{ marginBottom: 20 }}>
+                  <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16, marginBottom: 8 }}>
+                    Model Confidence
+                  </AppText>
+                  <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <AppText style={{ color: '#ccc', fontSize: 14 }}>CNN Confidence:</AppText>
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <View style={{
+                          width: 60,
+                          height: 6,
+                          backgroundColor: '#333',
+                          borderRadius: 3,
+                          marginRight: 8,
+                          overflow: 'hidden',
+                        }}>
+                          <View style={{
+                            width: `${(analysis.cnn_soil_pred_prob * 100)}%`,
+                            height: '100%',
+                            backgroundColor: '#44e97b',
+                            borderRadius: 3,
+                          }} />
+                        </View>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14, minWidth: 45 }}>
+                          {(analysis.cnn_soil_pred_prob * 100).toFixed(1)}%
+                        </AppText>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {/* Additional padding at bottom */}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          </Animated.View>
+        </>
+      )}
       {/* Scan Complete Modal: Always appears after successful scan */}
       <Modal
         visible={showScanModal}
