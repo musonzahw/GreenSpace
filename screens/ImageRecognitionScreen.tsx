@@ -36,6 +36,13 @@ const ImageRecognitionScreen: React.FC = () => {
   const [showDisclaimerModal, setShowDisclaimerModal] = useState(false);
   const [hasSeenDisclaimer, setHasSeenDisclaimer] = useState(false);
   const [multiDepthMode, setMultiDepthMode] = useState(false);
+  const [isMultiDepthTransitioning, setIsMultiDepthTransitioning] = useState(false);
+  // --- Multi-Depth Sampling Modal ---
+  const [showMultiDepthInstructions, setShowMultiDepthInstructions] = useState(false);
+  const [currentDepthSelection, setCurrentDepthSelection] = useState<{ depthKey: string; label: string } | null>(null);
+  const [showMultiDepthInfoModal, setShowMultiDepthInfoModal] = useState(false);
+  const [showDetailedAnalysisModal, setShowDetailedAnalysisModal] = useState(false);
+  const [analysisData, setAnalysisData] = useState<any>(null);
   const [depthImages, setDepthImages] = useState({
     surface: null,
     depth_2in: null,
@@ -223,6 +230,7 @@ const ImageRecognitionScreen: React.FC = () => {
         return;
       }
       setAnalysis(result);
+      setAnalysisData(result); // Store for detailed modal
       setBackendDone(true);
       // setShowResultCard(true); // <-- Remove this line to prevent showing result card before modal
     } catch (e: any) {
@@ -547,11 +555,34 @@ const ImageRecognitionScreen: React.FC = () => {
   };
 
   const pickMultiDepthImages = async () => {
+    // For multi-depth mode, first pick the surface image, then show depth sampling
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission required', 'Media library permission is required.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      quality: 1,
+    });
+    if (!result.canceled && result.assets && result.assets.length > 0) {
+      setImage(result.assets[0].uri);
+      setResult(null);
+      setAnalysis(null);
+      setError(null);
+      
+      // Then show instructions for depth sampling
+      setShowMultiDepthInstructions(true);
+    }
+  };
+
+  const proceedWithMultiDepthSampling = async () => {
+    setShowMultiDepthInstructions(false);
     const depthLabels = {
-      surface: 'Surface (0-2 inches)',
-      depth_2in: 'Shallow (2-6 inches)', 
-      depth_6in: 'Medium (6-12 inches)',
-      depth_12in: 'Deep (12+ inches)'
+      surface: 'Surface Sample (Top layer)',
+      depth_2in: 'Shallow Sample (2-6 inches deep)', 
+      depth_6in: 'Medium Sample (6-12 inches deep)',
+      depth_12in: 'Deep Sample (12+ inches deep)'
     };
 
     const newDepthImages = { ...depthImages };
@@ -562,57 +593,94 @@ const ImageRecognitionScreen: React.FC = () => {
         // Reset progress for this depth
         setUploadProgress(prev => ({ ...prev, [depthKey]: 0 }));
         
-        Alert.alert(
-          `Multi-Depth Analysis`,
-          `Please select image for ${label}`,
-          [
-            { text: 'Cancel', style: 'cancel' },
-            { 
-              text: 'Select Image', 
-              onPress: async () => {
-                const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-                if (status !== 'granted') {
-                  Alert.alert('Permission required', 'Media library permission is required.');
-                  return;
-                }
-                
-                const result = await ImagePicker.launchImageLibraryAsync({
-                  mediaTypes: ImagePicker.MediaTypeOptions.Images,
-                  quality: 1,
-                });
-                
-                if (!result.canceled && result.assets && result.assets.length > 0) {
-                  newDepthImages[depthKey as keyof typeof depthImages] = result.assets[0].uri;
-                  setDepthImages(newDepthImages);
-                  
-                  // Simulate upload progress
-                  let progress = 0;
-                  const progressInterval = setInterval(() => {
-                    progress += 10;
-                    setUploadProgress(prev => ({ ...prev, [depthKey]: progress }));
-                    if (progress >= 100) {
-                      clearInterval(progressInterval);
-                    }
-                  }, 100);
-                }
-              }
+        // Show depth selection modal
+        setCurrentDepthSelection({ depthKey, label });
+        
+        // Wait for user selection
+        await new Promise((resolve) => {
+          const waitForSelection = () => {
+            if (!currentDepthSelection) {
+              resolve(null);
+            } else {
+              setTimeout(waitForSelection, 100);
             }
-          ]
-        );
+          };
+          waitForSelection();
+        });
       } catch (error) {
         console.error(`Error picking ${depthKey} image:`, error);
         Alert.alert('Error', `Failed to select ${label} image`);
       }
     }
+  };
 
-    // Check if all images are selected
-    const allSelected = Object.values(newDepthImages).every(img => img !== null);
-    if (allSelected) {
-      await analyzeMultiDepthImages(newDepthImages);
+  const captureDepthImage = async (depthKey: string, label: string, newDepthImages: any) => {
+    try {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Camera permission is required.');
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 1,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        newDepthImages[depthKey as keyof typeof depthImages] = result.assets[0].uri;
+        setDepthImages(newDepthImages);
+        
+        // Simulate upload progress
+        let progress = 0;
+        const progressInterval = setInterval(() => {
+          progress += 10;
+          setUploadProgress(prev => ({ ...prev, [depthKey]: progress }));
+          if (progress >= 100) {
+            clearInterval(progressInterval);
+          }
+        }, 100);
+      }
+    } catch (error) {
+      console.error(`Error capturing ${depthKey} image:`, error);
+      Alert.alert('Error', `Failed to capture ${label} image`);
     }
   };
 
-  const analyzeMultiDepthImages = async (images) => {
+  const selectDepthImageFromGallery = async (depthKey: string, label: string, newDepthImages: any) => {
+    try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert('Permission required', 'Media library permission is required.');
+        return;
+      }
+      
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 1,
+      });
+      
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        newDepthImages[depthKey as keyof typeof depthImages] = result.assets[0].uri;
+        setDepthImages(newDepthImages);
+        
+        // Simulate upload progress
+        let progress = 0;
+        const progressInterval = setInterval(() => {
+          progress += 10;
+          setUploadProgress(prev => ({ ...prev, [depthKey]: progress }));
+          if (progress >= 100) {
+            clearInterval(progressInterval);
+          }
+        }, 100);
+      }
+    } catch (error) {
+      console.error(`Error selecting ${depthKey} image:`, error);
+      Alert.alert('Error', `Failed to select ${label} image`);
+    }
+  };
+
+  const analyzeMultiDepthImages = async (images: any) => {
     setProcessing(true);
     setError(null);
     setProgress(0);
@@ -652,6 +720,7 @@ const ImageRecognitionScreen: React.FC = () => {
       console.log('[FRONTEND DEBUG] Multi-depth analysis result:', JSON.stringify(result, null, 2));
       
       setAnalysis(result);
+      setAnalysisData(result); // Store for detailed modal
       setBackendDone(true);
       
       // Show scan complete modal
@@ -668,25 +737,59 @@ const ImageRecognitionScreen: React.FC = () => {
   };
 
   const toggleMultiDepthMode = () => {
-    setMultiDepthMode(!multiDepthMode);
-    // Reset depth images when toggling
-    if (!multiDepthMode) {
-      setDepthImages({
-        surface: null,
-        depth_2in: null,
-        depth_6in: null,
-        depth_12in: null
-      });
-      setUploadProgress({
-        surface: 0,
-        depth_2in: 0,
-        depth_6in: 0,
-        depth_12in: 0
-      });
+    setIsMultiDepthTransitioning(true);
+    
+    // Show transition for 500ms, then toggle the mode
+    setTimeout(() => {
+      setMultiDepthMode(!multiDepthMode);
+      setIsMultiDepthTransitioning(false);
+      
+      // Show info modal when turning ON
+      if (!multiDepthMode) {
+        setShowMultiDepthInfoModal(true);
+      }
+      
+      // Reset depth images when turning off
+      if (multiDepthMode) {
+        setDepthImages({
+          surface: null,
+          depth_2in: null,
+          depth_6in: null,
+          depth_12in: null
+        });
+        setUploadProgress({
+          surface: 0,
+          depth_2in: 0,
+          depth_6in: 0,
+          depth_12in: 0
+        });
+      }
+    }, 500);
+  };
+
+  // Get button color based on state
+  const getMultiDepthButtonColor = () => {
+    if (isMultiDepthTransitioning) {
+      return '#FFD700'; // Yellow when turning on/off
+    } else if (multiDepthMode) {
+      return '#44e97b'; // Green when active
+    } else {
+      return '#e94444'; // Red when off
     }
   };
 
-  // Robust detection for person/object (prioritize 'person' or 'human' over 'object' or common objects)
+  // Get button text and icon color
+  const getMultiDepthButtonTextColor = () => {
+    return isMultiDepthTransitioning || multiDepthMode ? '#fff' : '#fff';
+  };
+
+  // Depth labels for multi-depth sampling
+  const depthLabels = {
+    surface: 'Surface Sample (Top layer)',
+    depth_2in: 'Shallow Sample (2-6 inches deep)', 
+    depth_6in: 'Medium Sample (6-12 inches deep)',
+    depth_12in: 'Deep Sample (12+ inches deep)'
+  };
   const reasonText = typeof analysis?.reason === 'string' ? analysis.reason.toLowerCase() : '';
   const objectKeywords = [
     'object', 'cellphone', 'phone', 'laptop', 'car', 'bottle', 'bag', 'tv', 'remote', 'keyboard', 'mouse', 'book', 'chair', 'table', 'cup', 'bicycle', 'motorcycle', 'truck', 'bus', 'cat', 'dog', 'animal',
@@ -758,7 +861,7 @@ const ImageRecognitionScreen: React.FC = () => {
     const mockDetections = [
       {
         name: 'Soil Analysis',
-        confidence: 0.85,
+        confidence: 0.95,
         xmin: 50,
         ymin: 80,
         xmax: 120,
@@ -767,7 +870,7 @@ const ImageRecognitionScreen: React.FC = () => {
       },
       {
         name: 'Organic Matter',
-        confidence: 0.72,
+        confidence: 0.85,
         xmin: 150,
         ymin: 60,
         xmax: 200,
@@ -776,7 +879,7 @@ const ImageRecognitionScreen: React.FC = () => {
       },
       {
         name: 'Moisture Level',
-        confidence: 0.68,
+        confidence: 0.90,
         xmin: 80,
         ymin: 150,
         xmax: 140,
@@ -1076,82 +1179,42 @@ const ImageRecognitionScreen: React.FC = () => {
             <View style={{ alignItems: 'center', marginTop: 10, marginBottom: 10 }}>
               <TouchableOpacity
                 style={{
-                  backgroundColor: multiDepthMode ? '#44e97b' : theme.secondary,
+                  backgroundColor: getMultiDepthButtonColor(),
                   borderRadius: 20,
                   paddingVertical: 10,
                   paddingHorizontal: 20,
                   flexDirection: 'row',
                   alignItems: 'center',
-                  shadowColor: multiDepthMode ? '#44e97b' : theme.primary,
-                  shadowOpacity: 0.2,
+                  shadowColor: getMultiDepthButtonColor(),
+                  shadowOpacity: 0.3,
                   shadowRadius: 8,
                   elevation: 4,
+                  opacity: isMultiDepthTransitioning ? 0.8 : 1,
                 }}
                 onPress={toggleMultiDepthMode}
-                disabled={processing}
+                disabled={processing || isMultiDepthTransitioning}
               >
                 <MaterialCommunityIcons 
-                  name={multiDepthMode ? "layers-triple" : "layers"} 
+                  name={isMultiDepthTransitioning ? "cog" : multiDepthMode ? "layers-triple" : "layers"} 
                   size={20} 
-                  color={multiDepthMode ? '#fff' : theme.primary} 
-                  style={{ marginRight: 8 }} 
+                  color={getMultiDepthButtonTextColor()} 
+                  style={{ marginRight: 8, ...(isMultiDepthTransitioning && { 
+                    transform: [{ rotate: '45deg' }] 
+                  })}} 
                 />
                 <AppText style={{ 
-                  color: multiDepthMode ? '#fff' : theme.primary, 
+                  color: getMultiDepthButtonTextColor(), 
                   fontWeight: 'bold', 
                   fontSize: 14 
                 }}>
-                  {multiDepthMode ? 'Multi-Depth Mode ON' : 'Multi-Depth Mode OFF'}
+                  {isMultiDepthTransitioning ? 'Switching...' : multiDepthMode ? 'Multi-Depth Mode ON' : 'Multi-Depth Mode OFF'}
                 </AppText>
               </TouchableOpacity>
-              {multiDepthMode && (
-                <View>
-                  <AppText style={{ color: '#666', fontSize: 12, marginTop: 5, textAlign: 'center' }}>
-                    Analyze soil at multiple depths for comprehensive insights
-                  </AppText>
-                </View>
-              )}
             </View>
-
-            {/* Multi-Depth Progress Indicators */}
-            {multiDepthMode && Object.entries(depthImages).map(([depthKey, imageUri]) => (
-              <View key={depthKey} style={{ marginBottom: 10 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 5 }}>
-                  <AppText style={{ color: theme.text, fontSize: 12, marginRight: 10 }}>
-                    {depthKey === 'surface' ? 'Surface (0-2in)' : 
-                     depthKey === 'depth_2in' ? 'Shallow (2-6in)' :
-                     depthKey === 'depth_6in' ? 'Medium (6-12in)' : 'Deep (12in+)'}
-                  </AppText>
-                  <AppText style={{ 
-                    color: imageUri ? '#44e97b' : '#999', 
-                    fontSize: 10,
-                    fontWeight: 'bold'
-                  }}>
-                    {imageUri ? '✓ Selected' : 'Pending'}
-                  </AppText>
-                </View>
-                {uploadProgress[depthKey as keyof typeof uploadProgress] > 0 && (
-                  <View style={{
-                    width: '100%',
-                    height: 4,
-                    backgroundColor: '#333',
-                    borderRadius: 2,
-                    overflow: 'hidden',
-                  }}>
-                    <Animated.View style={{
-                      width: `${uploadProgress[depthKey as keyof typeof uploadProgress]}%`,
-                      height: '100%',
-                      backgroundColor: '#44e97b',
-                      borderRadius: 2,
-                    }} />
-                  </View>
-                )}
-              </View>
-            ))}
 
             {/* Proceed/Cancel buttons when image is selected */}
             {image && !showResultCard && (
-              <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 10, marginBottom: 18 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'center', marginTop: 10, marginBottom: 28 }}>
                 <TouchableOpacity
                   style={{
                     backgroundColor: theme.primary,
@@ -1390,6 +1453,20 @@ const ImageRecognitionScreen: React.FC = () => {
                         <AppText style={{ fontSize: 17, color: '#fff', fontWeight: 'bold', flex: 1 }}>Fertility %:</AppText>
                         <AppText style={{ fontSize: 17, color: '#44e97b', fontWeight: 'bold' }}>{analysis.fertility}</AppText>
                       </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                        <MaterialCommunityIcons name="ruler" size={22} color="#44e97b" style={{ marginRight: 8 }} />
+                        <AppText style={{ fontSize: 17, color: '#fff', fontWeight: 'bold', flex: 1 }}>Scan Depth:</AppText>
+                        <AppText style={{ fontSize: 17, color: '#44e97b', fontWeight: 'bold' }}>
+                          {analysis.multi_layer_analysis?.scanning_depth?.depth_centimeters 
+                            ? `${analysis.multi_layer_analysis.scanning_depth.depth_centimeters.toFixed(0)}cm` 
+                            : 'Surface'}
+                        </AppText>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                        <MaterialCommunityIcons name="brain" size={22} color="#44e97b" style={{ marginRight: 8 }} />
+                        <AppText style={{ fontSize: 17, color: '#fff', fontWeight: 'bold', flex: 1 }}>CNN Confidence:</AppText>
+                        <AppText style={{ fontSize: 17, color: '#44e97b', fontWeight: 'bold' }}>{(analysis.cnn_soil_pred_prob * 100).toFixed(1)}%</AppText>
+                      </View>
                       {analysis.mean_color && (
                         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                           <MaterialCommunityIcons name="palette" size={22} color="#44e97b" style={{ marginRight: 8 }} />
@@ -1458,17 +1535,42 @@ const ImageRecognitionScreen: React.FC = () => {
                       </AppText>
                     </TouchableOpacity>
                   )}
-                  {/* Multi-Layer Analysis Button */}
-                  {analysis?.multi_layer_analysis && (
+                  {/* Multi-Layer Analysis Button - Only show when multi-depth mode is ON */}
+                  {multiDepthMode && analysis?.multi_layer_analysis && (
                     <TouchableOpacity
                       style={{ backgroundColor: '#1a2f1a', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 38, marginBottom: 8, width: 220, borderWidth: 1, borderColor: '#44e97b' }}
-                      onPress={() => navigation.navigate('MultiLayerAnalysis', { analysis })}
+                      onPress={() => navigation.navigate('MultiLayerAnalysis', { analysis, imageUri: image })}
                     >
                       <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
                         🌱 Multi-Layer Analysis
                       </AppText>
                     </TouchableOpacity>
                   )}
+                  
+                  {/* FAB for Detailed Analysis */}
+                  <TouchableOpacity
+                    style={{
+                      position: 'absolute',
+                      bottom: 20,
+                      right: 20,
+                      backgroundColor: '#44e97b',
+                      borderRadius: 28,
+                      width: 56,
+                      height: 56,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      shadowColor: '#000',
+                      shadowOffset: { width: 0, height: 4 },
+                      shadowOpacity: 0.3,
+                      shadowRadius: 8,
+                      elevation: 8,
+                      borderWidth: 2,
+                      borderColor: '#fff',
+                    }}
+                    onPress={() => setShowDetailedAnalysisModal(true)}
+                  >
+                    <MaterialCommunityIcons name="chart-line" size={24} color="#fff" />
+                  </TouchableOpacity>
                 </Animated.View>
               );
             })()}
@@ -1879,33 +1981,10 @@ const ImageRecognitionScreen: React.FC = () => {
                 </AppText>
                 <View style={{ backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').bg, borderRadius: 8, padding: 12 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Detected Type:</AppText>
+                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Soil Composition:</AppText>
                     <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 14 }}>
                       {getSoilTypeDisplay(analysis?.cnn_soil_pred_label, analysis?.enhanced_soil_analysis?.soil_type)}
                     </AppText>
-                  </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <AppText style={{ color: '#ccc', fontSize: 14 }}>Confidence:</AppText>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <View style={{
-                        width: 60,
-                        height: 6,
-                        backgroundColor: '#333',
-                        borderRadius: 3,
-                        marginRight: 8,
-                        overflow: 'hidden',
-                      }}>
-                        <View style={{
-                          width: `${(analysis?.enhanced_soil_analysis?.confidence || 0) * 100}%`,
-                          height: '100%',
-                          backgroundColor: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').primary,
-                          borderRadius: 3,
-                        }} />
-                      </View>
-                      <AppText style={{ color: getSoilColorScheme(analysis?.cnn_soil_pred_label || '').text, fontWeight: 'bold', fontSize: 14, minWidth: 40 }}>
-                        {((analysis?.enhanced_soil_analysis?.confidence || 0) * 100).toFixed(1)}%
-                      </AppText>
-                    </View>
                   </View>
                 </View>
               </View>
@@ -2351,6 +2430,715 @@ const ImageRecognitionScreen: React.FC = () => {
                 </View>
               </View>
             )}
+            
+            {/* Multi-Depth Info Modal */}
+            {showMultiDepthInfoModal && (
+              <View style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                justifyContent: 'center',
+                alignItems: 'center',
+                zIndex: 1000,
+              }}>
+                <View style={{
+                  backgroundColor: isDarkMode ? theme.card : '#fff',
+                  borderRadius: 20,
+                  padding: 30,
+                  margin: 20,
+                  maxWidth: 400,
+                  width: '90%',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 10 },
+                  shadowOpacity: 0.3,
+                  shadowRadius: 20,
+                  elevation: 10,
+                  borderWidth: 1,
+                  borderColor: '#44e97b33',
+                }}>
+                  <View style={{ alignItems: 'center', marginBottom: 20 }}>
+                    <MaterialCommunityIcons name="layers-triple" size={48} color="#44e97b" />
+                    <AppText style={{ 
+                      color: isDarkMode ? theme.text : '#333', 
+                      fontWeight: 'bold', 
+                      fontSize: 20, 
+                      marginTop: 10,
+                      textAlign: 'center'
+                    }}>
+                      Multi-Depth Mode Active
+                    </AppText>
+                    <AppText style={{ 
+                      color: '#888', 
+                      fontSize: 12, 
+                      marginTop: 5,
+                      textAlign: 'center'
+                    }}>
+                      Comprehensive soil layer analysis
+                    </AppText>
+                  </View>
+                  
+                  <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 400 }}>
+                    {/* Mode Overview */}
+                    <View style={{ 
+                      backgroundColor: '#232b2f', 
+                      padding: 20, 
+                      borderRadius: 15, 
+                      marginBottom: 20,
+                      borderWidth: 1,
+                      borderColor: '#44e97b33'
+                    }}>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 12, textAlign: 'center' }}>
+                        🌱 What is Multi-Depth Analysis?
+                      </AppText>
+                      <AppText style={{ color: '#fff', fontSize: 14, lineHeight: 20, marginBottom: 12 }}>
+                        Multi-depth analysis allows you to examine soil at different layers, providing comprehensive insights into soil structure, fertility variations, and composition changes with depth.
+                      </AppText>
+                      <View style={{ backgroundColor: '#1a2f1a', padding: 12, borderRadius: 8 }}>
+                        <AppText style={{ color: '#44e97b', fontSize: 12, fontWeight: 'bold', marginBottom: 4 }}>Perfect for:</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11 }}>
+                          • Agricultural field analysis{'\n'}
+                          • Garden soil assessment{'\n'}
+                          • Construction site evaluation{'\n'}
+                          • Research and education
+                        </AppText>
+                      </View>
+                    </View>
+
+                    {/* Sampling Guide */}
+                    <View style={{ marginBottom: 20 }}>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 12 }}>
+                        📋 How to Collect Samples
+                      </AppText>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 8 }}>Step 1: Prepare Tools</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11, marginBottom: 8 }}>
+                          You'll need: Shovel or soil probe, Clean containers, Camera phone, Labels
+                        </AppText>
+                      </View>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 8 }}>Step 2: Collect Samples</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11, marginBottom: 8 }}>
+                          Dig to required depths and place each layer in separate containers
+                        </AppText>
+                      </View>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 10, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 8 }}>Step 3: Photograph</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11, marginBottom: 8 }}>
+                          Take clear photos of each sample with good lighting
+                        </AppText>
+                      </View>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 8 }}>Step 4: Analyze</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11 }}>
+                          Upload all 4 depth samples for comprehensive analysis
+                        </AppText>
+                      </View>
+                    </View>
+
+                    {/* Depth Information */}
+                    <View style={{ marginBottom: 20 }}>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 12 }}>
+                        📏 Depth Layers Explained
+                      </AppText>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 4 }}>🌱 Surface Sample</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11 }}>
+                          Top layer - Organic matter, surface nutrients, recent decomposition
+                        </AppText>
+                      </View>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 4 }}>📏 Shallow Sample</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11 }}>
+                          2-6 inches deep - Root zone, active soil layer, biological activity
+                        </AppText>
+                      </View>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 8, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 4 }}>⛏️ Medium Sample</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11 }}>
+                          6-12 inches deep - Subsoil, mineral accumulation, root penetration
+                        </AppText>
+                      </View>
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#fff', fontSize: 13, fontWeight: 'bold', marginBottom: 4 }}>🔬 Deep Sample</AppText>
+                        <AppText style={{ color: '#ccc', fontSize: 11 }}>
+                          12+ inches deep - Parent material influence, deep soil structure
+                        </AppText>
+                      </View>
+                    </View>
+
+                    {/* Action Button */}
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#44e97b',
+                        borderRadius: 15,
+                        paddingVertical: 16,
+                        paddingHorizontal: 24,
+                        alignItems: 'center',
+                        shadowColor: '#44e97b',
+                        shadowOpacity: 0.3,
+                        shadowRadius: 8,
+                        elevation: 4,
+                        marginBottom: 20,
+                      }}
+                      onPress={() => {
+                        setShowMultiDepthInfoModal(false);
+                        pickMultiDepthImages();
+                      }}
+                    >
+                      <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16 }}>
+                        🚀 Start Multi-Depth Sampling
+                      </AppText>
+                    </TouchableOpacity>
+                  </ScrollView>
+                  
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: isDarkMode ? '#333' : '#f0f0f0',
+                        borderRadius: 12,
+                        paddingVertical: 12,
+                        paddingHorizontal: 20,
+                        flex: 1,
+                      }}
+                      onPress={() => {
+                        setShowMultiDepthInfoModal(false);
+                        // Turn off multi-depth mode when cancel is pressed
+                        setMultiDepthMode(false);
+                        // Reset depth images and progress
+                        setDepthImages({
+                          surface: null,
+                          depth_2in: null,
+                          depth_6in: null,
+                          depth_12in: null
+                        });
+                        setUploadProgress({
+                          surface: 0,
+                          depth_2in: 0,
+                          depth_6in: 0,
+                          depth_12in: 0
+                        });
+                      }}
+                    >
+                      <AppText style={{ 
+                        color: isDarkMode ? theme.text : '#666', 
+                        fontWeight: 'bold', 
+                        fontSize: 14,
+                        textAlign: 'center'
+                      }}>
+                        Cancel
+                      </AppText>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            )}
+            
+            {/* Multi-Depth Instructions Modal */}
+            {showMultiDepthInstructions && (
+              <View style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                justifyContent: 'center',
+                alignItems: 'center',
+                zIndex: 1000,
+              }}>
+                <View style={{
+                  backgroundColor: isDarkMode ? theme.card : '#fff',
+                  borderRadius: 20,
+                  padding: 30,
+                  margin: 20,
+                  maxWidth: 400,
+                  width: '90%',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 10 },
+                  shadowOpacity: 0.3,
+                  shadowRadius: 20,
+                  elevation: 10,
+                  borderWidth: 1,
+                  borderColor: '#44e97b33',
+                }}>
+                  <View style={{ alignItems: 'center', marginBottom: 20 }}>
+                    <MaterialCommunityIcons name="layers-triple" size={48} color="#44e97b" />
+                    <AppText style={{ 
+                      color: isDarkMode ? theme.text : '#333', 
+                      fontWeight: 'bold', 
+                      fontSize: 20, 
+                      marginTop: 10,
+                      textAlign: 'center'
+                    }}>
+                      Multi-Depth Soil Sampling
+                    </AppText>
+                    <AppText style={{ 
+                      color: '#888', 
+                      fontSize: 12, 
+                      marginTop: 5,
+                      textAlign: 'center'
+                    }}>
+                      Comprehensive layer analysis
+                    </AppText>
+                  </View>
+                  
+                  <View style={{ marginBottom: 25 }}>
+                    <AppText style={{ 
+                      color: isDarkMode ? theme.text : '#333', 
+                      fontSize: 14, 
+                      lineHeight: 20,
+                      marginBottom: 15
+                    }}>
+                      For accurate multi-layer analysis:
+                    </AppText>
+                    <View style={{ marginLeft: 10 }}>
+                      <AppText style={{ color: isDarkMode ? theme.text : '#333', fontSize: 13, marginBottom: 8 }}>
+                        🌱 <AppText style={{ fontWeight: 'bold' }}>Collect samples</AppText> at different depths
+                      </AppText>
+                      <AppText style={{ color: isDarkMode ? theme.text : '#333', fontSize: 13, marginBottom: 8 }}>
+                        📦 <AppText style={{ fontWeight: 'bold' }}>Place each sample</AppText> in separate containers
+                      </AppText>
+                      <AppText style={{ color: isDarkMode ? theme.text : '#333', fontSize: 13, marginBottom: 8 }}>
+                        📸 <AppText style={{ fontWeight: 'bold' }}>Photograph each sample</AppText> individually
+                      </AppText>
+                      <AppText style={{ color: isDarkMode ? theme.text : '#333', fontSize: 13, marginBottom: 8 }}>
+                        💡 <AppText style={{ fontWeight: 'bold' }}>Ensure good lighting</AppText> and clear visibility
+                      </AppText>
+                    </View>
+                  </View>
+                  
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: isDarkMode ? '#333' : '#f0f0f0',
+                        borderRadius: 12,
+                        paddingVertical: 12,
+                        paddingHorizontal: 20,
+                        flex: 1,
+                      }}
+                      onPress={() => setShowMultiDepthInstructions(false)}
+                    >
+                      <AppText style={{ 
+                        color: isDarkMode ? theme.text : '#666', 
+                        fontWeight: 'bold', 
+                        fontSize: 14,
+                        textAlign: 'center'
+                      }}>
+                        Cancel
+                      </AppText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#44e97b',
+                        borderRadius: 12,
+                        paddingVertical: 12,
+                        paddingHorizontal: 20,
+                        flex: 1,
+                        shadowColor: '#44e97b',
+                        shadowOpacity: 0.3,
+                        shadowRadius: 8,
+                        elevation: 4,
+                      }}
+                      onPress={proceedWithMultiDepthSampling}
+                    >
+                      <AppText style={{ 
+                        color: '#fff', 
+                        fontWeight: 'bold', 
+                        fontSize: 14,
+                        textAlign: 'center'
+                      }}>
+                        Start Sampling
+                      </AppText>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {/* Depth Selection Modal */}
+            {currentDepthSelection && (
+              <View style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.7)',
+                justifyContent: 'center',
+                alignItems: 'center',
+                zIndex: 1001,
+              }}>
+                <View style={{
+                  backgroundColor: isDarkMode ? theme.card : '#fff',
+                  borderRadius: 20,
+                  padding: 25,
+                  margin: 20,
+                  maxWidth: 350,
+                  width: '90%',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 10 },
+                  shadowOpacity: 0.3,
+                  shadowRadius: 20,
+                  elevation: 10,
+                  borderWidth: 1,
+                  borderColor: '#44e97b33',
+                }}>
+                  <View style={{ alignItems: 'center', marginBottom: 20 }}>
+                    <MaterialCommunityIcons name="camera" size={36} color="#44e97b" />
+                    <AppText style={{ 
+                      color: isDarkMode ? theme.text : '#333', 
+                      fontWeight: 'bold', 
+                      fontSize: 18, 
+                      marginTop: 10,
+                      textAlign: 'center'
+                    }}>
+                      Select Image Source
+                    </AppText>
+                    <AppText style={{ 
+                      color: '#888', 
+                      fontSize: 12, 
+                      marginTop: 5,
+                      textAlign: 'center'
+                    }}>
+                      {currentDepthSelection.label}
+                    </AppText>
+                  </View>
+                  
+                  <View style={{ marginBottom: 20 }}>
+                    <AppText style={{ 
+                      color: isDarkMode ? theme.text : '#333', 
+                      fontSize: 13, 
+                      textAlign: 'center',
+                      marginBottom: 15,
+                      lineHeight: 18
+                    }}>
+                      You can photograph a soil sample in a jar/dug out, or choose from gallery.
+                    </AppText>
+                  </View>
+                  
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: isDarkMode ? '#333' : '#f0f0f0',
+                        borderRadius: 12,
+                        paddingVertical: 12,
+                        paddingHorizontal: 15,
+                        flex: 1,
+                        alignItems: 'center',
+                      }}
+                      onPress={() => {
+                        setCurrentDepthSelection(null);
+                      }}
+                    >
+                      <MaterialCommunityIcons name="close" size={20} color={isDarkMode ? theme.text : '#666'} />
+                      <AppText style={{ 
+                        color: isDarkMode ? theme.text : '#666', 
+                        fontWeight: 'bold', 
+                        fontSize: 12,
+                        marginTop: 5
+                      }}>
+                        Cancel
+                      </AppText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#2196F3',
+                        borderRadius: 12,
+                        paddingVertical: 12,
+                        paddingHorizontal: 15,
+                        flex: 1,
+                        alignItems: 'center',
+                        shadowColor: '#2196F3',
+                        shadowOpacity: 0.3,
+                        shadowRadius: 8,
+                        elevation: 4,
+                      }}
+                      onPress={async () => {
+                        const { depthKey, label } = currentDepthSelection;
+                        await captureDepthImage(depthKey, label, depthImages);
+                        setCurrentDepthSelection(null);
+                      }}
+                    >
+                      <MaterialCommunityIcons name="camera" size={20} color="#fff" />
+                      <AppText style={{ 
+                        color: '#fff', 
+                        fontWeight: 'bold', 
+                        fontSize: 12,
+                        marginTop: 5
+                      }}>
+                        📷 Take Photo
+                      </AppText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{
+                        backgroundColor: '#44e97b',
+                        borderRadius: 12,
+                        paddingVertical: 12,
+                        paddingHorizontal: 15,
+                        flex: 1,
+                        alignItems: 'center',
+                        shadowColor: '#44e97b',
+                        shadowOpacity: 0.3,
+                        shadowRadius: 8,
+                        elevation: 4,
+                      }}
+                      onPress={async () => {
+                        const { depthKey, label } = currentDepthSelection;
+                        await selectDepthImageFromGallery(depthKey, label, depthImages);
+                        setCurrentDepthSelection(null);
+                      }}
+                    >
+                      <MaterialCommunityIcons name="image" size={20} color="#fff" />
+                      <AppText style={{ 
+                        color: '#fff', 
+                        fontWeight: 'bold', 
+                        fontSize: 12,
+                        marginTop: 5
+                      }}>
+                        🖼️ Gallery
+                      </AppText>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            )}
+            
+            {/* Detailed Analysis Modal */}
+            {showDetailedAnalysisModal && (() => {
+              const dataToUse = analysisData || analysis;
+              console.log('[DEBUG] Modal rendering, dataToUse:', dataToUse);
+              
+              if (!dataToUse) {
+                return (
+                  <View style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    zIndex: 1001,
+                  }}>
+                    <View style={{
+                      backgroundColor: isDarkMode ? theme.card : '#fff',
+                      borderRadius: 20,
+                      padding: 30,
+                      alignItems: 'center',
+                    }}>
+                      <AppText style={{ color: '#d32f2f', fontSize: 16, marginBottom: 20 }}>
+                        No analysis data available
+                      </AppText>
+                      <TouchableOpacity
+                        style={{
+                          backgroundColor: '#44e97b',
+                          borderRadius: 12,
+                          paddingVertical: 14,
+                          paddingHorizontal: 24,
+                        }}
+                        onPress={() => setShowDetailedAnalysisModal(false)}
+                      >
+                        <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16 }}>
+                          Close
+                        </AppText>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              }
+              
+              return (
+              <View style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0, 0, 0, 0.8)',
+                justifyContent: 'center',
+                alignItems: 'center',
+                zIndex: 1001,
+              }}>
+                <View style={{
+                  backgroundColor: isDarkMode ? theme.card : '#fff',
+                  borderRadius: 20,
+                  padding: 20,
+                  margin: 20,
+                  width: '95%',
+                  maxWidth: 420,
+                  maxHeight: '85%',
+                  shadowColor: '#000',
+                  shadowOffset: { width: 0, height: 10 },
+                  shadowOpacity: 0.3,
+                  shadowRadius: 20,
+                  elevation: 10,
+                  borderWidth: 1,
+                  borderColor: '#44e97b33',
+                }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <MaterialCommunityIcons name="chart-detailed" size={28} color="#44e97b" style={{ marginRight: 12 }} />
+                      <View>
+                        <AppText style={{ color: isDarkMode ? theme.text : '#333', fontWeight: 'bold', fontSize: 18 }}>
+                          Detailed Analysis
+                        </AppText>
+                        <AppText style={{ color: '#888', fontSize: 12 }}>
+                          Complete soil analysis results
+                        </AppText>
+                      </View>
+                    </View>
+                    <TouchableOpacity onPress={() => setShowDetailedAnalysisModal(false)} style={{ padding: 8 }}>
+                      <MaterialCommunityIcons name="close" size={24} color="#888" />
+                    </TouchableOpacity>
+                  </View>
+                  
+                  <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+                    {/* Basic Results */}
+                    <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>🎯 Basic Results</AppText>
+                      <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                        <AppText style={{ fontWeight: 'bold' }}>Classification:</AppText> {dataToUse.cnn_soil_pred_label || 'N/A'}
+                      </AppText>
+                      <AppText style={{ color: '#fff', fontSize: 13 }}>
+                        <AppText style={{ fontWeight: 'bold' }}>Soil-like:</AppText> {dataToUse.soil_like_percent?.toFixed(2)}%
+                      </AppText>
+                    </View>
+
+                    {/* Enhanced Soil Analysis */}
+                    {dataToUse.enhanced_soil_analysis && (
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>🔬 Enhanced Analysis</AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Soil Type:</AppText> {dataToUse.enhanced_soil_analysis.soil_type || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Fertility Level:</AppText> {dataToUse.enhanced_soil_analysis.fertility_level || 'N/A'}
+                        </AppText>
+                      </View>
+                    )}
+
+                    {/* Comprehensive Fertility */}
+                    {dataToUse.comprehensive_fertility && (
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>📊 Comprehensive Fertility</AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Assessment:</AppText> {dataToUse.comprehensive_fertility.assessment || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Overall Fertility:</AppText> {dataToUse.comprehensive_fertility.overall_fertility || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Weighted Score:</AppText> {((dataToUse.comprehensive_fertility.weighted_score || 0) * 100).toFixed(1)}%
+                        </AppText>
+                      </View>
+                    )}
+
+                    {/* Multi-Layer Analysis */}
+                    {dataToUse.multi_layer_analysis && (
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>🌱 Multi-Layer Analysis</AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Analysis Mode:</AppText> {dataToUse.multi_layer_analysis.analysis_mode || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>CNN Score:</AppText> {analysis.fertility || 0}%
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Number of Layers:</AppText> {dataToUse.multi_layer_analysis.multi_layer_analysis?.num_layers || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Total Depth:</AppText> {dataToUse.multi_layer_analysis.multi_layer_analysis?.total_soil_depth_estimate || 'N/A'}
+                        </AppText>
+                      </View>
+                    )}
+
+                    {/* Color Features */}
+                    {dataToUse.enhanced_soil_analysis?.color_features && (
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>🎨 Color Analysis</AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Average RGB:</AppText> R:{Math.round(dataToUse.enhanced_soil_analysis.color_features.avg_r || 0)} G:{Math.round(dataToUse.enhanced_soil_analysis.color_features.avg_g || 0)} B:{Math.round(dataToUse.enhanced_soil_analysis.color_features.avg_b || 0)}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Color Variance:</AppText> {Math.round(dataToUse.enhanced_soil_analysis.color_features.color_variance || 0)}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Average Lightness:</AppText> {Math.round(dataToUse.enhanced_soil_analysis.color_features.avg_lightness || 0)}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Average Saturation:</AppText> {Math.round(dataToUse.enhanced_soil_analysis.color_features.avg_saturation || 0)}
+                        </AppText>
+                      </View>
+                    )}
+
+                    {/* Texture Features */}
+                    {dataToUse.enhanced_soil_analysis?.texture_features && (
+                      <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>🔍 Texture Analysis</AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Contrast:</AppText> {dataToUse.enhanced_soil_analysis.texture_features.contrast?.toFixed(2) || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Energy:</AppText> {dataToUse.enhanced_soil_analysis.texture_features.energy?.toFixed(3) || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Entropy:</AppText> {dataToUse.enhanced_soil_analysis.texture_features.entropy?.toFixed(2) || 'N/A'}
+                        </AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13 }}>
+                          <AppText style={{ fontWeight: 'bold' }}>Homogeneity:</AppText> {dataToUse.enhanced_soil_analysis.texture_features.homogeneity?.toFixed(3) || 'N/A'}
+                        </AppText>
+                      </View>
+                    )}
+
+                    {/* Vegetation & NDVI */}
+                    <View style={{ backgroundColor: '#232b2f', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b33' }}>
+                      <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>🌿 Vegetation Analysis</AppText>
+                      <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                        <AppText style={{ fontWeight: 'bold' }}>Vegetation:</AppText> {dataToUse.vegetation?.toFixed(2) || 'N/A'}
+                      </AppText>
+                      <AppText style={{ color: '#fff', fontSize: 13, marginBottom: 5 }}>
+                        <AppText style={{ fontWeight: 'bold' }}>Green Index:</AppText> {dataToUse.green?.toFixed(2) || 'N/A'}
+                      </AppText>
+                      <AppText style={{ color: '#fff', fontSize: 13 }}>
+                        <AppText style={{ fontWeight: 'bold' }}>NDVI:</AppText> {dataToUse.ndvi?.toFixed(3) || 'N/A'}
+                      </AppText>
+                    </View>
+
+                    {/* Analysis Reason */}
+                    {dataToUse.reason && (
+                      <View style={{ backgroundColor: '#1a2f1a', padding: 15, borderRadius: 12, marginBottom: 15, borderWidth: 1, borderColor: '#44e97b55' }}>
+                        <AppText style={{ color: '#44e97b', fontWeight: 'bold', fontSize: 16, marginBottom: 10 }}>💡 Analysis Reason</AppText>
+                        <AppText style={{ color: '#fff', fontSize: 13, lineHeight: 18 }}>
+                          {dataToUse.reason}
+                        </AppText>
+                      </View>
+                    )}
+                  </ScrollView>
+                  
+                  {/* Close Button */}
+                  <TouchableOpacity
+                    style={{
+                      backgroundColor: '#44e97b',
+                      borderRadius: 12,
+                      paddingVertical: 14,
+                      paddingHorizontal: 24,
+                      alignItems: 'center',
+                      marginTop: 15,
+                    }}
+                    onPress={() => setShowDetailedAnalysisModal(false)}
+                  >
+                    <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16 }}>
+                      Close
+                    </AppText>
+                  </TouchableOpacity>
+                </View>
+              </View>
+              );
+            })()}
           </ImageBackground>
         );
   };

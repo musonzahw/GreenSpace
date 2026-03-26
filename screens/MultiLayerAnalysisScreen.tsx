@@ -9,6 +9,7 @@ import {
   Dimensions,
   Animated,
   Easing,
+  Alert,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTheme } from '../ThemeContext';
@@ -21,12 +22,65 @@ const MultiLayerAnalysisScreen = ({ route }: { route: RouteProp<RootStackParamLi
   const { isDarkMode, theme } = useTheme();
   const { analysis } = route.params || {};
   const [backButtonPressed, setBackButtonPressed] = useState(false);
+  const [validationMode, setValidationMode] = useState(false);
+  const [validationResults, setValidationResults] = useState(null);
+  const [validationInProgress, setValidationInProgress] = useState(false);
 
   const handleBackPress = () => {
     setBackButtonPressed(true);
     setTimeout(() => {
       navigation.goBack();
     }, 150);
+  };
+
+  const runValidationTest = async () => {
+    // Get the image URI from the analysis data or navigation params
+    const imageUri = analysis?.image_uri || route.params?.imageUri;
+    
+    if (!imageUri) {
+      Alert.alert('No Image', 'Please select an image first for validation.');
+      return;
+    }
+
+    setValidationInProgress(true);
+    setValidationMode(true);
+    
+    try {
+      const BACKEND_URL = 'http://10.11.16.120:8080';
+      
+      // Create form data for validation
+      const formData = new FormData();
+      formData.append('file', {
+        uri: imageUri,
+        type: 'image/jpeg',
+        name: 'validation_image.jpg',
+      } as any);
+      formData.append('num_tests', '5');
+
+      console.log('[FRONTEND DEBUG] Starting accuracy validation...');
+
+      const response = await fetch(`${BACKEND_URL}/validate-accuracy`, {
+        method: 'POST',
+        body: formData,
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      });
+
+      const result = await response.json();
+      
+      if (result.success) {
+        console.log('[FRONTEND DEBUG] Validation completed:', result.validation_result);
+        setValidationResults(result.validation_result);
+      } else {
+        Alert.alert('Validation Failed', result.error || 'Unknown error occurred');
+      }
+    } catch (error) {
+      console.error('Validation error:', error);
+      Alert.alert('Validation Failed', 'Failed to validate accuracy. Please try again.');
+    } finally {
+      setValidationInProgress(false);
+    }
   };
 
   if (!analysis?.multi_layer_analysis) {
@@ -82,19 +136,107 @@ const MultiLayerAnalysisScreen = ({ route }: { route: RouteProp<RootStackParamLi
           
           <View style={styles.overviewCards}>
             <View style={[styles.overviewCard, { backgroundColor: '#232b2f', borderColor: '#44e97b33' }]}>
+              <AppText style={styles.overviewLabel}>Scanning Depth</AppText>
+              <AppText style={styles.overviewValue}>
+                📏 {analysis.multi_layer_analysis.multi_layer_analysis?.scanning_depth?.depth_centimeters 
+                  ? `${analysis.multi_layer_analysis.scanning_depth.depth_centimeters.toFixed(0)}cm` 
+                  : 'Surface'}
+              </AppText>
+            </View>
+            
+            <View style={[styles.overviewCard, { backgroundColor: '#232b2f', borderColor: '#44e97b33' }]}>
+              <AppText style={styles.overviewLabel}>Depth Category</AppText>
+              <AppText style={styles.overviewValue}>
+                {analysis.multi_layer_analysis.multi_layer_analysis?.scanning_depth?.depth_category || 'Surface'}
+              </AppText>
+            </View>
+            
+            <View style={[styles.overviewCard, { backgroundColor: '#1a2f1a', borderColor: '#44e97b55' }]}>
+              <AppText style={styles.overviewLabel}>Depth Analysis</AppText>
+              <AppText style={[styles.overviewValue, { fontSize: 12 }]}>
+                {analysis.multi_layer_analysis.multi_layer_analysis?.scanning_depth?.depth_description || 'Surface analysis'}
+              </AppText>
+            </View>
+            
+            <View style={[styles.overviewCard, { backgroundColor: '#2a1f2a', borderColor: '#44e97b44' }]}>
               <AppText style={styles.overviewLabel}>Layers Detected</AppText>
               <AppText style={styles.overviewValue}>
                 {analysis.multi_layer_analysis.multi_layer_analysis?.num_layers || 0}
               </AppText>
             </View>
-            
-            <View style={[styles.overviewCard, { backgroundColor: '#232b2f', borderColor: '#44e97b33' }]}>
-              <AppText style={styles.overviewLabel}>Confidence</AppText>
-              <AppText style={styles.overviewValue}>
-                {((analysis.multi_layer_analysis.multi_layer_analysis?.layer_confidence || 0) * 100).toFixed(0)}%
-              </AppText>
-            </View>
           </View>
+        </View>
+
+        {/* Accuracy Validation Section */}
+        <View style={[styles.section, { backgroundColor: isDarkMode ? theme.card : '#fff' }]}>
+          <AppText style={[styles.sectionTitle, { color: isDarkMode ? theme.text : '#333' }]}>
+            🧪 Accuracy Validation
+          </AppText>
+          
+          <TouchableOpacity
+            style={[styles.validateButton, { 
+              backgroundColor: validationInProgress ? '#666' : '#44e97b',
+              opacity: backButtonPressed ? 0.7 : 1 
+            }]}
+            onPress={runValidationTest}
+            disabled={validationInProgress}
+          >
+            <AppText style={styles.validateButtonText}>
+              {validationInProgress ? '⏳ Validating...' : '🧪 Validate Accuracy'}
+            </AppText>
+          </TouchableOpacity>
+          
+          {validationResults && (
+            <View style={[styles.validationResults, { backgroundColor: '#232b2f', borderColor: '#44e97b33' }]}>
+              <AppText style={[styles.validationTitle, { color: '#44e97b' }]}>
+                📊 Validation Results
+              </AppText>
+              
+              <View style={styles.validationMetrics}>
+                <View style={styles.metricRow}>
+                  <AppText style={styles.metricLabel}>Overall Accuracy:</AppText>
+                  <AppText style={[
+                    styles.metricValue, 
+                    { color: validationResults.validation_summary.overall_accuracy_score >= 80 ? '#44e97b' : 
+                              validationResults.validation_summary.overall_accuracy_score >= 70 ? '#e9e944' : '#e94444' }
+                  ]}>
+                    {validationResults.validation_summary.overall_accuracy_score}%
+                  </AppText>
+                </View>
+                
+                <View style={styles.metricRow}>
+                  <AppText style={styles.metricLabel}>Fertility Consistency:</AppText>
+                  <AppText style={[
+                    styles.metricValue,
+                    { color: validationResults.validation_summary.fertility_consistency >= 80 ? '#44e97b' : '#e94444' }
+                  ]}>
+                    {validationResults.validation_summary.fertility_consistency}%
+                  </AppText>
+                </View>
+                
+                <View style={styles.metricRow}>
+                  <AppText style={styles.metricLabel}>Layer Detection Consistency:</AppText>
+                  <AppText style={[
+                    styles.metricValue,
+                    { color: validationResults.validation_summary.layer_detection_consistency >= 80 ? '#44e97b' : '#e94444' }
+                  ]}>
+                    {validationResults.validation_summary.layer_detection_consistency}%
+                  </AppText>
+                </View>
+              </View>
+              
+              {validationResults.recommendations && (
+                <View style={styles.recommendations}>
+                  <AppText style={styles.recommendationsTitle}>📝 Recommendations:</AppText>
+                  {validationResults.recommendations.map((rec: string, index: number) => (
+                    <AppText key={index} style={[styles.recommendationText, { color: isDarkMode ? theme.text : '#333' }]}>
+                      {rec}
+                    </AppText>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Comprehensive Fertility */}
@@ -104,20 +246,36 @@ const MultiLayerAnalysisScreen = ({ route }: { route: RouteProp<RootStackParamLi
               📊 Overall Fertility Assessment
             </AppText>
             
+            {/* Main CNN Fertility Score */}
             <View style={[styles.fertilityCard, { backgroundColor: '#1e3a1e', borderColor: '#44e97b55' }]}>
+              <AppText style={[styles.fertilityLevel, { 
+                color: (analysis.fertility >= 80) ? '#44e97b' : 
+                      (analysis.fertility >= 60) ? '#e9e944' : 
+                      (analysis.fertility >= 30) ? '#e9e944' : '#e94444' 
+              }]}>
+                {analysis.fertility ? `${analysis.fertility}%` : 'Unknown'}
+              </AppText>
+              
+              <View style={[styles.scoreContainer, { backgroundColor: '#232b2f' }]}>
+                <AppText style={styles.scoreLabel}>CNN Fertility</AppText>
+                <AppText style={styles.scoreValue}>
+                  {analysis.fertility || 0}%
+                </AppText>
+              </View>
+              
+              <AppText style={styles.assessmentText}>
+                Based on CNN analysis of surface layer
+              </AppText>
+            </View>
+            
+            {/* Comprehensive Assessment */}
+            <View style={[styles.fertilityCard, { backgroundColor: '#2a1a2a', borderColor: '#44e97b33' }]}>
               <AppText style={[styles.fertilityLevel, { 
                 color: analysis.comprehensive_fertility.overall_fertility?.includes('High') ? '#44e97b' : 
                       analysis.comprehensive_fertility.overall_fertility?.includes('Low') ? '#e94444' : '#e9e944' 
               }]}>
                 {analysis.comprehensive_fertility.overall_fertility || 'Unknown'}
               </AppText>
-              
-              <View style={[styles.scoreContainer, { backgroundColor: '#232b2f' }]}>
-                <AppText style={styles.scoreLabel}>Weighted Score</AppText>
-                <AppText style={styles.scoreValue}>
-                  {((analysis.comprehensive_fertility.weighted_score || 0) * 100).toFixed(1)}%
-                </AppText>
-              </View>
               
               <AppText style={styles.assessmentText}>
                 {analysis.comprehensive_fertility.assessment || 'No assessment available'}
@@ -525,7 +683,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     marginBottom: 12,
-    borderWidth: 1,
   },
   recommendationCardTitle: {
     fontSize: 14,
