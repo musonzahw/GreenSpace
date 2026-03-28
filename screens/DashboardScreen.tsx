@@ -72,6 +72,7 @@ const DashboardScreen: React.FC = () => {
   const [showImageOptions, setShowImageOptions] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [showAnalysisCards, setShowAnalysisCards] = useState(false); // New state for FAB
+  const [fabIcon, setFabIcon] = useState('plus'); // Track FAB icon state
   const [analyzeResult, setAnalyzeResult] = useState<{
     vegetation: number;
     green: number;
@@ -1525,13 +1526,23 @@ const DashboardScreen: React.FC = () => {
           styles.fab,
           { 
             backgroundColor: theme.primary,
-            transform: [{ rotate: showAnalysisCards ? '45deg' : '0deg' }]
+            transform: [{ rotate: fabIcon === 'camera' ? '45deg' : '0deg' }]
           }
         ]}
-        onPress={() => setShowAnalysisCards(!showAnalysisCards)}
+        onPress={() => {
+        if (fabIcon === 'plus') {
+          // Navigate to VisualizationGalleryScreen and change icon to camera
+          navigation.navigate('VisualizationGallery');
+          setFabIcon('camera');
+        } else {
+          // Navigate back to Dashboard and reset icon to plus
+          navigation.navigate('Dashboard');
+          setFabIcon('plus');
+        }
+      }}
       >
         <MaterialCommunityIcons 
-          name="plus" 
+          name={fabIcon === 'plus' ? 'plus' : 'camera'} 
           size={34} 
           color="#fff" 
         />

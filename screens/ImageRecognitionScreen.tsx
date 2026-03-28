@@ -1535,6 +1535,15 @@ const ImageRecognitionScreen: React.FC = () => {
                       </AppText>
                     </TouchableOpacity>
                   )}
+                  {/* Visualization Gallery Button */}
+                  <TouchableOpacity
+                    style={{ backgroundColor: '#6bcf7f', borderRadius: 12, paddingVertical: 12, paddingHorizontal: 38, marginBottom: 8, width: 220, borderWidth: 1, borderColor: '#44e97b' }}
+                    onPress={() => navigation.navigate('VisualizationGallery')}
+                  >
+                    <AppText style={{ color: '#fff', fontWeight: 'bold', fontSize: 16, textAlign: 'center' }}>
+                      📸 View All Visualizations
+                    </AppText>
+                  </TouchableOpacity>
                   {/* Multi-Layer Analysis Button - Only show when multi-depth mode is ON */}
                   {multiDepthMode && analysis?.multi_layer_analysis && (
                     <TouchableOpacity

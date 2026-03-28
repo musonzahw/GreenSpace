@@ -40,4 +40,6 @@ export type RootStackParamList = {
   WebViewScreen: { url: string };
   FAQ: undefined;
   MultiLayerAnalysis: { analysis: any };
+  VisualizationGallery: undefined;
+  VisualizationDetail: { visualization: any };
 };
