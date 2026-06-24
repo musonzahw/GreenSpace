@@ -1,0 +1,93 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Environment
+.env
+.env.*
+.venv/
+venv/
+ENV/
+
+# VSCode
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data/Models
+*.h5
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.pb
+*.tflite
+*.npz
+*.npy
+*.csv
+*.log
+*.sqlite3
+*.db
+
+# Runtime-generated folders (keep folder, ignore contents)
+visualizations/*
+!visualizations/.gitkeep
+soil_training_data/*
+!soil_training_data/.gitkeep
+
+# Model weights (too large for git — store separately or use Git LFS)
+models/*
+!models/.gitkeep
+
+# Partial/incomplete downloads
+*.partial
+
+# IDE
+.idea/
+
+# Training dataset images (large binary files)
+land_cnn_split/
+
+# Accidental pip install artifact files
+1.9.0
+2.1.1
+2.2.0
+2.3.0
+26.0.1
+3.1.0
+3.1.2
+8.1.3
+flask)
+
+# Duplicate summary doc (content covered by README)
+MULTI_LAYER_IMPLEMENTATION_SUMMARY.md
+
+# Large files
+*.zip
+*.tar.gz
+*.tar
+*.rar
+*.7z
+*.gz
+*.bz2
+*.xz
+
+# Ignore all site-packages (if present)
+site-packages/
+
+# Ignore torch binaries
+*.dll
+*.lib
+*.bin
+*.pyd
