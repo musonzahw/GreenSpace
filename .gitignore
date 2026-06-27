@@ -59,19 +59,7 @@ models/*
 # Training dataset images (large binary files)
 land_cnn_split/
 
-# Accidental pip install artifact files
-1.9.0
-2.1.1
-2.2.0
-2.3.0
-26.0.1
-3.1.0
-3.1.2
-8.1.3
-flask)
 
-# Duplicate summary doc (content covered by README)
-MULTI_LAYER_IMPLEMENTATION_SUMMARY.md
 
 # Large files
 *.zip
