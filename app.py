@@ -71,13 +71,13 @@ if TORCH_AVAILABLE:
 else:
     print("Skipping CUDA and torchvision checks - PyTorch not available")
 
-# Try different YOLOv5 versions in order of preference
+# Try different YOLOv5 versions in order of preference (largest/most accurate first)
 YOLO_VERSIONS = [
-    'yolov5s',  # Small version (fastest)
-    'yolov5n',  # Nano version (smallest)
-    'yolov5m',  # Medium
+    'yolov5x',  # XLarge (most accurate) - best for person detection
     'yolov5l',  # Large
-    'yolov5x'   # XLarge (most accurate)
+    'yolov5m',  # Medium
+    'yolov5s',  # Small
+    'yolov5n',  # Nano (smallest, last resort)
 ]
 
 yolo_model = None
@@ -92,7 +92,7 @@ for model_name in YOLO_VERSIONS:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         # Try to load local weights from ./yolov5/<model_name>.pt
-        model_path = os.path.join(os.path.dirname(__file__), '..', 'models', f'{model_name}.pt')
+        model_path = os.path.join(os.path.dirname(__file__), 'models', f'{model_name}.pt')
         if os.path.exists(model_path):
             print(f"[1/3] Found local weights at {model_path}")
             yolo_model = torch.hub.load(
@@ -165,7 +165,7 @@ if yolo_model is None:
 
 
 # --- Soil/Land CNN Model Loading (Robust) ---
-CNN_SOIL_MODEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'models', 'soil_classifier.pt')
+CNN_SOIL_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'soil_classifier.pt')
 cnn_soil_model = None
 cnn_soil_class_names = None
 cnn_soil_transform = None
