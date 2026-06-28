@@ -3,7 +3,7 @@ import csv
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from torchvision import datasets, transforms, models
+from torchvision import datasets, transforms
 from torch.utils.data import DataLoader, random_split
 import datetime
 import matplotlib.pyplot as plt
@@ -12,6 +12,11 @@ import numpy as np
 from tqdm import tqdm
 from dotenv import load_dotenv
 import wandb
+import timm
+from reportlab.lib.pagesizes import A4
+from reportlab.lib import colors
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image as RLImage, Table, TableStyle
 
 # Load environment variables from .env (must be before wandb.init)
 load_dotenv(os.path.join(os.path.dirname(__file__), '..', '..', '.env'))
@@ -53,9 +58,9 @@ CONFIG = {
     'batch_size': 32,
     'epochs': 50,
     'img_size': 224,
-    'patience': 5,
+    'patience': 8,
     'learning_rate': 1e-4,
-    'model_arch': 'resnet18',
+    'model_arch': 'efficientnet_b0',
     'optimizer': 'adam',
     'seed': seed,
     'data_dir': DATA_DIR,
@@ -128,9 +133,9 @@ try:
     train_loader = DataLoader(train_ds, batch_size=config.batch_size, shuffle=True,  num_workers=0)
     val_loader   = DataLoader(val_ds,   batch_size=config.batch_size, shuffle=False, num_workers=0)
 
-    # Model — ResNet18 with custom head
-    model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
-    model.fc = nn.Linear(model.fc.in_features, num_classes)
+    # Model — EfficientNet-B0 (better accuracy than ResNet18 for texture classification)
+    model = timm.create_model('efficientnet_b0', pretrained=True, num_classes=num_classes)
+    wandb.config.update({'model_arch': 'efficientnet_b0'})
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Using device: {device}")
@@ -311,6 +316,74 @@ try:
 
     # Log final plot to wandb
     wandb.log({'training_curves': wandb.Image(plot_path)})
+
+    # ── Generate PDF report ───────────────────────────────────────────────────
+    pdf_path = os.path.join(BASE_DIR, f'training_report_{datetime.datetime.now().strftime("%Y%m%d_%H%M%S")}.pdf')
+    doc = SimpleDocTemplate(pdf_path, pagesize=A4)
+    styles = getSampleStyleSheet()
+    story = []
+
+    # Title
+    story.append(Paragraph("Greenspace Soil Classifier — Training Report", styles['Title']))
+    story.append(Spacer(1, 12))
+
+    # Summary table
+    summary_data = [
+        ['Metric', 'Value'],
+        ['Model', 'EfficientNet-B0'],
+        ['Classes', ', '.join(class_names)],
+        ['Total Epochs Run', str(len(results))],
+        ['Best Epoch', str(best_epoch)],
+        ['Best Val Accuracy', f'{best_val_acc:.4f} ({best_val_acc*100:.1f}%)'],
+        ['Final Train Loss', f'{results[-1]["train_loss"]:.4f}'],
+        ['Final Val Loss', f'{results[-1]["val_loss"]:.4f}'],
+        ['Training Date', datetime.datetime.now().strftime('%Y-%m-%d %H:%M')],
+        ['Device', str(device)],
+    ]
+    t = Table(summary_data, colWidths=[200, 250])
+    t.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.darkgreen),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey]),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+        ('PADDING', (0, 0), (-1, -1), 6),
+    ]))
+    story.append(t)
+    story.append(Spacer(1, 20))
+
+    # Training curves image
+    if os.path.exists(plot_path):
+        story.append(Paragraph("Training Curves", styles['Heading2']))
+        story.append(RLImage(plot_path, width=450, height=200))
+        story.append(Spacer(1, 12))
+
+    # Epoch-by-epoch results table
+    story.append(Paragraph("Epoch Results", styles['Heading2']))
+    epoch_data = [['Epoch', 'Train Loss', 'Val Loss', 'Val Accuracy']]
+    for r in results:
+        epoch_data.append([
+            str(r['epoch']),
+            f"{r['train_loss']:.4f}",
+            f"{r['val_loss']:.4f}",
+            f"{r['val_accuracy']*100:.1f}%"
+        ])
+    et = Table(epoch_data, colWidths=[80, 120, 120, 130])
+    et.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.darkgreen),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.lightgrey]),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
+        ('PADDING', (0, 0), (-1, -1), 5),
+        ('ALIGN', (1, 0), (-1, -1), 'CENTER'),
+    ]))
+    story.append(et)
+
+    doc.build(story)
+    print(f"\nPDF report saved to: {pdf_path}")
+    wandb.log({'training_report': wandb.Html(f'<a href="{pdf_path}">Download PDF Report</a>')})
+    # ─────────────────────────────────────────────────────────────────────────
 
     # ── Final summary ─────────────────────────────────────────────────────────
     wandb.summary['best_val_accuracy'] = best_val_acc

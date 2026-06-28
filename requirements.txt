@@ -26,6 +26,8 @@ scikit-learn
 
 # Training & Experiment Tracking
 wandb
+timm
+reportlab
 
 # HTTP
 requests==2.26.0
