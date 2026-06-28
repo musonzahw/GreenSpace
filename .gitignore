@@ -56,8 +56,12 @@ models/*
 # IDE
 .idea/
 
+# wandb local run logs
+wandb/
+
 # Training dataset images (large binary files)
 land_cnn_split/
+land classification v2/
 
 
 

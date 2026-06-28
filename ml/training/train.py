@@ -10,11 +10,31 @@ import matplotlib.pyplot as plt
 import random
 import numpy as np
 from tqdm import tqdm
+from dotenv import load_dotenv
+import wandb
+
+# Load environment variables from .env (must be before wandb.init)
+load_dotenv(os.path.join(os.path.dirname(__file__), '..', '..', '.env'))
+
+# Authenticate wandb from .env
+wandb_key = os.getenv("WANDB_API_KEY")
+if not wandb_key:
+    raise EnvironmentError("WANDB_API_KEY not found in .env file. Add it and try again.")
+wandb.login(key=wandb_key)
 
 """
 Train a soil classifier using transfer learning (ResNet18) on a custom land classification dataset.
 - Includes data augmentation, early stopping, progress bars, and reproducibility.
-- Saves best and final models, logs results to CSV and PNG.
+- Saves best and final models, logs results to CSV, PNG, and Weights & Biases (wandb).
+
+SETUP:
+    pip install wandb
+    wandb login   (paste your API key from https://wandb.ai/authorize)
+
+WANDB DASHBOARD:
+    - Live loss/accuracy curves while training
+    - Compare multiple training runs
+    - Access from any device at https://wandb.ai
 """
 
 # Set seeds for reproducibility
@@ -25,18 +45,46 @@ random.seed(seed)
 
 # Paths
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, 'land classification v2')
-MODEL_SAVE_PATH = os.path.join(BASE_DIR, 'soil_classifier.pt')
-BATCH_SIZE = 32
-EPOCHS = 50
-IMG_SIZE = 224
-PATIENCE = 5  # Early stopping patience
+DATA_DIR = os.path.join(BASE_DIR, '..', '..', 'land classification v2')
+MODEL_SAVE_PATH = os.path.join(BASE_DIR, '..', '..', 'models', 'soil_classifier.pt')
+
+# Hyperparameters
+CONFIG = {
+    'batch_size': 32,
+    'epochs': 50,
+    'img_size': 224,
+    'patience': 5,
+    'learning_rate': 1e-4,
+    'model_arch': 'resnet18',
+    'optimizer': 'adam',
+    'seed': seed,
+    'data_dir': DATA_DIR,
+}
+
+# ── Initialise wandb run ──────────────────────────────────────────────────────
+wandb.init(
+    project="greenspace-soil-classifier",
+    name=f"resnet18_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}",
+    config=CONFIG,
+    notes="Transfer learning on barren / semi-vegetative / suspected-fertile",
+    tags=["resnet18", "transfer-learning", "soil-classification"]
+)
+config = wandb.config
+# ─────────────────────────────────────────────────────────────────────────────
 
 # Data transforms with augmentation
 transform = transforms.Compose([
-    transforms.Resize((IMG_SIZE, IMG_SIZE)),
+    transforms.Resize((config.img_size, config.img_size)),
     transforms.RandomHorizontalFlip(),
-    transforms.RandomRotation(10),
+    transforms.RandomVerticalFlip(p=0.2),
+    transforms.RandomRotation(15),
+    transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.2),
+    transforms.ToTensor(),
+    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+])
+
+val_transform = transforms.Compose([
+    transforms.Resize((config.img_size, config.img_size)),
     transforms.ToTensor(),
     transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 ])
@@ -44,135 +92,243 @@ transform = transforms.Compose([
 try:
     if not os.path.exists(DATA_DIR) or not os.listdir(DATA_DIR):
         raise FileNotFoundError(f"Data directory '{DATA_DIR}' is missing or empty.")
-    dataset = datasets.ImageFolder(DATA_DIR, transform=transform)
-    class_names = dataset.classes
+
+    # Load dataset — use train/ split if available, else split manually
+    # Use val/ as train and test/ as val since train/ is empty
+    train_dir = os.path.join(DATA_DIR, 'val')
+    val_dir   = os.path.join(DATA_DIR, 'test')
+
+    if os.path.exists(train_dir) and os.path.exists(val_dir):
+        train_ds = datasets.ImageFolder(train_dir, transform=transform)
+        val_ds   = datasets.ImageFolder(val_dir,   transform=val_transform)
+        class_names = train_ds.classes
+        print(f"Using pre-split train/val directories")
+    else:
+        dataset     = datasets.ImageFolder(DATA_DIR, transform=transform)
+        class_names = dataset.classes
+        train_size  = int(0.8 * len(dataset))
+        val_size    = len(dataset) - train_size
+        train_ds, val_ds = random_split(dataset, [train_size, val_size])
+        print(f"Auto-split 80/20 from single directory")
+
     num_classes = len(class_names)
+    print(f"Classes ({num_classes}): {class_names}")
 
-    #saka this particular functions helps to split the dataset into 80% traning and 20% validations
-    #random sampling is applied and this means that immages will be validated randomly for better accuracy
-    train_size = int(0.8 * len(dataset))
-    val_size = len(dataset) - train_size
-    train_ds, val_ds = random_split(dataset, [train_size, val_size])
-    #next the  training and validation is perfomed thru a Dataloader class
-    #so the data loader now then shuffles data each epoch
-    #validatin loader doesnt shuffle, it only validates data sent by the train loader
-    train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=BATCH_SIZE)
+    # Log class distribution to wandb
+    class_counts = {}
+    if hasattr(train_ds, 'targets'):
+        for idx, name in enumerate(class_names):
+            count = train_ds.targets.count(idx)
+            class_counts[f'train_count_{name}'] = count
+            print(f"  {name}: {count} images")
+    wandb.config.update({'class_names': class_names, 'num_classes': num_classes})
+    if class_counts:
+        wandb.log(class_counts)
 
-    # pretrained res18 model is then loaded
-    #a fully connected fc is tghen replaced by my soil classes to match info in my dataset
-    #transfer learning saves training time and usually improves performance, especially since my dataset is not huge
-    model = models.resnet18(pretrained=True)
+    train_loader = DataLoader(train_ds, batch_size=config.batch_size, shuffle=True,  num_workers=0)
+    val_loader   = DataLoader(val_ds,   batch_size=config.batch_size, shuffle=False, num_workers=0)
+
+    # Model — ResNet18 with custom head
+    model = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1)
     model.fc = nn.Linear(model.fc.in_features, num_classes)
 
-    #now pytorch is now set up to use gpu or cpu and then the model is saved to the local machine
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"Using device: {device}")
     model = model.to(device)
 
-    #crossEntropylOss() now enables multiple image classsification ie barren, semi-vegetative and suspected-fertile
-    #optimiser adam with lr=1e-4 for fine tuning the model
+    # Watch model with wandb — logs gradients and parameters
+    wandb.watch(model, log='all', log_freq=10)
+
     criterion = nn.CrossEntropyLoss()
-    optimizer = optim.Adam(model.parameters(), lr=1e-4)
+    optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
 
-    #now the results of the training is then stored that involes training loss, accuracy and epochs where the best results were achieved
-    #Keeps track of the best validation accuracy seen so far.
-    #Saves the epoch number where that happened
-    # Stores the model weights (state_dict) from that epoch.
-    results = []
-    best_val_acc = 0.0
-    best_val_loss = float('inf')
-    best_epoch = 0
+    # Learning rate scheduler
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
+        optimizer, mode='min', factor=0.5, patience=3
+    )
+
+    results           = []
+    best_val_acc      = 0.0
+    best_epoch        = 0
     epochs_no_improve = 0
-    best_model_state = None
+    best_model_state  = None
 
-    #training phase now begins and is cycled in loops
-    #Standard forward → loss → backward → optimizer step.
-     #Tracks average training loss per epoch.
-     #TRAINING LOGGING IS ALSO RECORDED
-    for epoch in range(EPOCHS):
+    print(f"\n{'='*50}")
+    print(f"Starting training — watch live at https://wandb.ai")
+    print(f"{'='*50}\n")
+
+    for epoch in range(config.epochs):
+
+        # ── Training phase ────────────────────────────────────────────────────
         model.train()
         running_loss = 0.0
-        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch+1}/{EPOCHS} [Train]"):
+        for images, labels in tqdm(train_loader, desc=f"Epoch {epoch+1}/{config.epochs} [Train]"):
             images, labels = images.to(device), labels.to(device)
             optimizer.zero_grad()
             outputs = model(images)
-            loss = criterion(outputs, labels)
+            loss    = criterion(outputs, labels)
             loss.backward()
             optimizer.step()
             running_loss += loss.item() * images.size(0)
+
         epoch_loss = running_loss / len(train_loader.dataset)
-        print(f"Epoch {epoch+1}/{EPOCHS} - Training loss: {epoch_loss:.4f}")
 
-        # Validation phase
+        # ── Validation phase ──────────────────────────────────────────────────
         model.eval()
-        correct = 0
-        total = 0
+        correct  = 0
+        total    = 0
         val_loss = 0.0
-        with torch.no_grad():
-            for images, labels in tqdm(val_loader, desc=f"Epoch {epoch+1}/{EPOCHS} [Val]", leave=False):
-                images, labels = images.to(device), labels.to(device)
-                outputs = model(images)
-                loss = criterion(outputs, labels)
-                val_loss += loss.item() * images.size(0)
-                _, preds = torch.max(outputs, 1)
-                correct += (preds == labels).sum().item()
-                total += labels.size(0)
-        val_acc = correct / total
-        val_loss = val_loss / len(val_loader.dataset)
-        print(f"Validation accuracy: {val_acc:.4f} | Validation loss: {val_loss:.4f}")
-        results.append({'epoch': epoch+1, 'train_loss': epoch_loss, 'val_accuracy': val_acc, 'val_loss': val_loss})
 
-        # Early stopping and checkpointing (based on accuracy)
+        # Per-class tracking
+        class_correct = [0] * num_classes
+        class_total   = [0] * num_classes
+
+        with torch.no_grad():
+            for images, labels in tqdm(val_loader, desc=f"Epoch {epoch+1}/{config.epochs} [Val]", leave=False):
+                images, labels = images.to(device), labels.to(device)
+                outputs        = model(images)
+                loss           = criterion(outputs, labels)
+                val_loss      += loss.item() * images.size(0)
+                _, preds       = torch.max(outputs, 1)
+                correct       += (preds == labels).sum().item()
+                total         += labels.size(0)
+
+                # Per-class accuracy
+                for label, pred in zip(labels, preds):
+                    class_correct[label.item()] += (pred == label).item()
+                    class_total[label.item()]   += 1
+
+        val_acc  = correct / total
+        val_loss = val_loss / len(val_loader.dataset)
+        current_lr = optimizer.param_groups[0]['lr']
+
+        print(f"Epoch {epoch+1:02d} | Train Loss: {epoch_loss:.4f} | Val Loss: {val_loss:.4f} | Val Acc: {val_acc:.4f} | LR: {current_lr:.6f}")
+
+        # ── Log everything to wandb ───────────────────────────────────────────
+        log_dict = {
+            'epoch':          epoch + 1,
+            'train_loss':     epoch_loss,
+            'val_loss':       val_loss,
+            'val_accuracy':   val_acc,
+            'learning_rate':  current_lr,
+        }
+
+        # Per-class accuracy
+        for i, name in enumerate(class_names):
+            if class_total[i] > 0:
+                per_class_acc = class_correct[i] / class_total[i]
+                log_dict[f'val_acc_{name}'] = per_class_acc
+                print(f"   {name}: {per_class_acc:.4f}")
+
+        wandb.log(log_dict)
+        # ─────────────────────────────────────────────────────────────────────
+
+        results.append({
+            'epoch':        epoch + 1,
+            'train_loss':   epoch_loss,
+            'val_accuracy': val_acc,
+            'val_loss':     val_loss
+        })
+
+        # Step LR scheduler
+        scheduler.step(val_loss)
+
+        # Early stopping and checkpointing
         if val_acc > best_val_acc:
-            best_val_acc = val_acc
-            best_epoch = epoch+1
+            best_val_acc     = val_acc
+            best_epoch       = epoch + 1
             best_model_state = model.state_dict()
             epochs_no_improve = 0
-            # Save best model with versioning
-            timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-            versioned_path = os.path.join(BASE_DIR, f'soil_classifier_{best_val_acc:.3f}_epoch{best_epoch}_{timestamp}.pt')
+
+            timestamp       = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+            versioned_path  = os.path.join(
+                BASE_DIR, '..', '..', 'models',
+                f'soil_classifier_{best_val_acc:.3f}_epoch{best_epoch}_{timestamp}.pt'
+            )
             torch.save({'model_state_dict': best_model_state, 'class_names': class_names}, versioned_path)
-            print(f"Best model saved to {versioned_path}")
+            print(f"  ✅ Best model saved (val_acc={best_val_acc:.4f})")
+
+            # Save best model as wandb artifact
+            artifact = wandb.Artifact(
+                name=f'soil-classifier-best',
+                type='model',
+                description=f'Best model at epoch {best_epoch}, val_acc={best_val_acc:.4f}'
+            )
+            artifact.add_file(versioned_path)
+            wandb.log_artifact(artifact)
+
         else:
             epochs_no_improve += 1
-        if epochs_no_improve >= PATIENCE:
-            print(f"Early stopping at epoch {epoch+1}")
+            print(f"  No improvement ({epochs_no_improve}/{config.patience})")
+
+        if epochs_no_improve >= config.patience:
+            print(f"\nEarly stopping triggered at epoch {epoch+1}")
+            wandb.log({'early_stop_epoch': epoch + 1})
             break
 
-    # Save final model and class names
+    # ── Save final model ──────────────────────────────────────────────────────
     torch.save({'model_state_dict': model.state_dict(), 'class_names': class_names}, MODEL_SAVE_PATH)
-    print(f"Final model saved to {MODEL_SAVE_PATH}")
+    print(f"\nFinal model saved to {MODEL_SAVE_PATH}")
 
-    # Save training results to CSV
-    csv_path = os.path.join(BASE_DIR, 'training_results.csv')
+    # ── Save CSV ──────────────────────────────────────────────────────────────
+    csv_path = os.path.join(BASE_DIR, '..', '..', 'training_results.csv')
     with open(csv_path, 'w', newline='') as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=['epoch', 'train_loss', 'val_accuracy', 'val_loss'])
         writer.writeheader()
-        for row in results:
-            writer.writerow(row)
+        writer.writerows(results)
     print(f"Training results saved to {csv_path}")
 
-    # --- Training Visualization ---
-    epochs_ = [r['epoch'] for r in results]
-    train_losses = [r['train_loss'] for r in results]
-    val_accuracies = [r['val_accuracy'] for r in results]
-    val_losses = [r['val_loss'] for r in results]
-    plt.figure(figsize=(10,5))
-    plt.plot(epochs_, train_losses, label='Train Loss', color='blue', marker='o')
-    plt.plot(epochs_, val_accuracies, label='Val Accuracy', color='green', marker='x')
-    plt.plot(epochs_, val_losses, label='Val Loss', color='red', marker='s')
+    # ── Local matplotlib plot (backup) ────────────────────────────────────────
+    epochs_     = [r['epoch']        for r in results]
+    train_losses= [r['train_loss']   for r in results]
+    val_accs    = [r['val_accuracy'] for r in results]
+    val_losses  = [r['val_loss']     for r in results]
+
+    plt.figure(figsize=(12, 5))
+
+    plt.subplot(1, 2, 1)
+    plt.plot(epochs_, train_losses, label='Train Loss', color='blue',  marker='o')
+    plt.plot(epochs_, val_losses,   label='Val Loss',   color='red',   marker='s')
     plt.xlabel('Epoch')
-    plt.ylabel('Loss / Accuracy')
-    plt.title('Training Loss, Validation Loss & Validation Accuracy')
+    plt.ylabel('Loss')
+    plt.title('Loss Curves')
     plt.legend()
     plt.grid(True)
+
+    plt.subplot(1, 2, 2)
+    plt.plot(epochs_, val_accs, label='Val Accuracy', color='green', marker='x')
+    plt.xlabel('Epoch')
+    plt.ylabel('Accuracy')
+    plt.title('Validation Accuracy')
+    plt.legend()
+    plt.grid(True)
+
+    plt.tight_layout()
     plot_path = os.path.join(BASE_DIR, 'training_plot.png')
     plt.savefig(plot_path)
     plt.close()
     print(f"Training plot saved to {plot_path}")
 
+    # Log final plot to wandb
+    wandb.log({'training_curves': wandb.Image(plot_path)})
+
+    # ── Final summary ─────────────────────────────────────────────────────────
+    wandb.summary['best_val_accuracy'] = best_val_acc
+    wandb.summary['best_epoch']        = best_epoch
+    wandb.summary['total_epochs']      = len(results)
+    wandb.summary['final_train_loss']  = results[-1]['train_loss']
+    wandb.summary['final_val_loss']    = results[-1]['val_loss']
+
+    print(f"\n{'='*50}")
+    print(f"Training complete!")
+    print(f"Best val accuracy: {best_val_acc:.4f} at epoch {best_epoch}")
+    print(f"View full run at: https://wandb.ai")
+    print(f"{'='*50}")
+
+    wandb.finish()
+
 except Exception as e:
     import traceback
     print(f"Error during training: {e}")
     traceback.print_exc()
+    wandb.finish(exit_code=1)

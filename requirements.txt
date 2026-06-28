@@ -24,6 +24,9 @@ torch
 torchvision
 scikit-learn
 
+# Training & Experiment Tracking
+wandb
+
 # HTTP
 requests==2.26.0
 python-jose
