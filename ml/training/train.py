@@ -98,6 +98,25 @@ try:
     if not os.path.exists(DATA_DIR) or not os.listdir(DATA_DIR):
         raise FileNotFoundError(f"Data directory '{DATA_DIR}' is missing or empty.")
 
+    # ── Auto-merge verified field samples before loading dataset ─────────────
+    # Copies any user-verified samples from soil_training_data/samples.csv
+    # into the training dataset so the model learns from real-world corrections.
+    try:
+        import sys
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from prepare_training_data import load_verified_samples, copy_sample_to_dataset, SAMPLES_CSV
+        verified = load_verified_samples(SAMPLES_CSV)
+        if verified:
+            print(f"\n[TRAIN] Auto-merging {len(verified)} verified field sample(s) into dataset...")
+            merged = sum(1 for s in verified if copy_sample_to_dataset(s, DATA_DIR))
+            print(f"[TRAIN] Merged {merged} new sample(s). Continuing with training.\n")
+        else:
+            print("[TRAIN] No verified field samples to merge — using base dataset only.")
+    except Exception as merge_err:
+        print(f"[TRAIN] Warning: field sample merge skipped ({merge_err})")
+    # ─────────────────────────────────────────────────────────────────────────
+
+
     # Load dataset — use train/ split if available, else split manually
     # Use val/ as train and test/ as val since train/ is empty
     train_dir = os.path.join(DATA_DIR, 'val')
@@ -130,10 +149,31 @@ try:
     if class_counts:
         wandb.log(class_counts)
 
-    train_loader = DataLoader(train_ds, batch_size=config.batch_size, shuffle=True,  num_workers=0)
-    val_loader   = DataLoader(val_ds,   batch_size=config.batch_size, shuffle=False, num_workers=0)
+    # ── Weighted sampler to fix class imbalance ───────────────────────────────
+    # Gives underrepresented classes equal chance each epoch
+    # Removes the root cause of the color-override hack
+    if hasattr(train_ds, 'dataset'):
+        # random_split subset — get targets from underlying dataset
+        train_targets = [train_ds.dataset.targets[i] for i in train_ds.indices]
+    else:
+        train_targets = train_ds.targets
 
-    # Model — EfficientNet-B0 (better accuracy than ResNet18 for texture classification)
+    class_counts  = np.bincount(train_targets)
+    class_weights = 1.0 / class_counts
+    sample_weights = [class_weights[t] for t in train_targets]
+    sampler = torch.utils.data.WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(sample_weights),
+        replacement=True
+    )
+    print(f"Class counts in train: { {class_names[i]: int(class_counts[i]) for i in range(len(class_names))} }")
+    print(f"Class weights:         { {class_names[i]: round(float(class_weights[i]), 4) for i in range(len(class_names))} }")
+    wandb.config.update({'class_counts': {class_names[i]: int(class_counts[i]) for i in range(len(class_names))}})
+    # ─────────────────────────────────────────────────────────────────────────
+
+    # sampler and shuffle=True are mutually exclusive — use sampler only
+    train_loader = DataLoader(train_ds, batch_size=config.batch_size, sampler=sampler, num_workers=0)
+    val_loader   = DataLoader(val_ds,   batch_size=config.batch_size, shuffle=False,   num_workers=0)
     model = timm.create_model('efficientnet_b0', pretrained=True, num_classes=num_classes)
     wandb.config.update({'model_arch': 'efficientnet_b0'})
 
@@ -144,7 +184,9 @@ try:
     # Watch model with wandb — logs gradients and parameters
     wandb.watch(model, log='all', log_freq=10)
 
-    criterion = nn.CrossEntropyLoss()
+    # Weighted loss — penalises misclassifying rare classes more heavily
+    loss_weights = torch.tensor(class_weights, dtype=torch.float).to(device)
+    criterion = nn.CrossEntropyLoss(weight=loss_weights)
     optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
 
     # Learning rate scheduler

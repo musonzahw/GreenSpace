@@ -578,96 +578,96 @@ class MultiLayerSoilAnalyzer:
     
     def _detect_scanning_depth(self, layers, image_height):
         """
-        Detect precise scanning depth based on layer analysis and image characteristics
-        
+        Report layer depth as percentage of image height.
+
+        WHY PERCENTAGES INSTEAD OF CM:
+        Pixel-to-cm conversion requires knowing the real-world scale of the photo
+        (distance from camera, focal length, zoom level). Without a reference object
+        in the image (ruler, coin, person) this conversion is arbitrary and misleading.
+
+        This method reports:
+        - Each layer's thickness as % of total image height (always accurate)
+        - A depth_category based on number of visible layers (descriptive only)
+        - A disclaimer so users understand the limitation
+
         Args:
-            layers: List of detected layers with thickness information
+            layers:       List of detected layers with thickness_pixels
             image_height: Height of the image in pixels
-            
+
         Returns:
-            Dictionary with precise depth information
+            Dictionary with relative (percentage-based) depth information
         """
         num_layers = len(layers)
-        
-        # Calculate total depth based on actual layer thickness
-        total_thickness_pixels = sum(layer.get('thickness_pixels', image_height / max(num_layers, 1)) for layer in layers)
-        
-        # Estimate depth in centimeters using realistic scaling
-        if total_thickness_pixels > 0 and num_layers > 0:
-            # Use realistic pixel-to-cm ratios based on soil profile photography
-            # Typical soil profile: 1 pixel = 0.25cm to 0.5cm depending on photo scale
-            # We'll use a more direct approach
-            
-            # Base depth calculation: total thickness × pixel-to-cm ratio
-            # For different layer counts, use different ratios to be more accurate
-            if num_layers == 1:
-                pixel_to_cm = 0.4  # Single layer: 1px = 0.4cm
-                estimated_depth_cm = total_thickness_pixels * pixel_to_cm
-                depth_category = "Surface"
-                depth_description = f"Surface layer only ({estimated_depth_cm:.0f}cm)"
-            elif num_layers == 2:
-                pixel_to_cm = 0.35  # Two layers: 1px = 0.35cm
-                estimated_depth_cm = total_thickness_pixels * pixel_to_cm
-                depth_category = "Shallow"
-                depth_description = f"Shallow profile ({estimated_depth_cm:.0f}cm)"
-            elif num_layers == 3:
-                pixel_to_cm = 0.3  # Three layers: 1px = 0.3cm
-                estimated_depth_cm = total_thickness_pixels * pixel_to_cm
-                depth_category = "Medium"
-                depth_description = f"Medium profile ({estimated_depth_cm:.0f}cm)"
-            elif num_layers == 4:
-                pixel_to_cm = 0.25  # Four layers: 1px = 0.25cm
-                estimated_depth_cm = total_thickness_pixels * pixel_to_cm
-                depth_category = "Deep"
-                depth_description = f"Deep profile ({estimated_depth_cm:.0f}cm)"
-            else:
-                pixel_to_cm = 0.2  # Five+ layers: 1px = 0.2cm
-                estimated_depth_cm = total_thickness_pixels * pixel_to_cm
-                depth_category = "Very Deep"
-                depth_description = f"Very deep profile ({estimated_depth_cm:.0f}cm)"
-            
-            # Convert to meters for display
-            depth_meters = estimated_depth_cm / 100
-            
+
+        if num_layers == 0 or image_height == 0:
             return {
-                'depth_type': 'precise_analysis',
-                'depth_meters': depth_meters,
-                'depth_centimeters': estimated_depth_cm,
-                'depth_category': depth_category,
-                'depth_description': depth_description,
-                'layer_analysis': {
-                    'total_thickness_pixels': total_thickness_pixels,
-                    'pixel_to_cm_ratio': pixel_to_cm,
-                    'num_layers': num_layers
-                }
+                'depth_type': 'no_layers',
+                'depth_category': 'Unknown',
+                'depth_description': 'No soil layers detected',
+                'disclaimer': 'Depth cannot be determined without a reference object.',
+                'layer_thicknesses_pct': [],
+                'total_soil_coverage_pct': 0,
+                'num_layers': 0,
             }
+
+        # Calculate each layer's thickness as % of image height
+        layer_thicknesses_pct = []
+        total_pixels = 0
+
+        for layer in layers:
+            px = layer.get('thickness_pixels', 0)
+            total_pixels += px
+            pct = round((px / image_height) * 100, 1)
+            layer_thicknesses_pct.append({
+                'layer_id':     layer.get('id', 0),
+                'layer_type':   layer.get('type', 'unknown'),
+                'thickness_pct': pct,
+            })
+
+        total_soil_coverage_pct = round((total_pixels / image_height) * 100, 1)
+
+        # Descriptive category — based on layer count, not fake cm values
+        if num_layers == 1:
+            depth_category    = 'Surface'
+            depth_description = 'Surface soil only — single layer visible'
+        elif num_layers == 2:
+            depth_category    = 'Shallow'
+            depth_description = 'Shallow profile — 2 layers visible'
+        elif num_layers == 3:
+            depth_category    = 'Medium'
+            depth_description = 'Medium profile — 3 layers visible'
+        elif num_layers == 4:
+            depth_category    = 'Deep'
+            depth_description = 'Deep profile — 4 layers visible'
         else:
-            # Fallback for no layer data
-            return {
-                'depth_type': 'surface_only',
-                'depth_meters': 0,
-                'depth_centimeters': 0,
-                'depth_category': 'Surface',
-                'depth_description': 'Surface soil analysis (0cm)',
-                'layer_analysis': {
-                    'total_thickness_pixels': 0,
-                    'pixel_to_cm_ratio': 0,
-                    'num_layers': 0
-                }
-            }
+            depth_category    = 'Very Deep'
+            depth_description = f'Very deep profile — {num_layers} layers visible'
+
+        return {
+            'depth_type':              'relative_percentage',
+            'depth_category':          depth_category,
+            'depth_description':       depth_description,
+            'layer_thicknesses_pct':   layer_thicknesses_pct,
+            'total_soil_coverage_pct': total_soil_coverage_pct,
+            'num_layers':              num_layers,
+            'disclaimer': (
+                'Layer thickness is expressed as percentage of image height. '
+                'Absolute depth (cm) cannot be determined from a photo without '
+                'a known reference object (ruler, coin, etc.) in the frame.'
+            ),
+        }
     
     def _estimate_total_depth(self, layers, image_height):
-        """Estimate total soil depth from image analysis"""
-        if not layers:
+        """
+        Return total soil coverage as percentage of image height.
+        Previously returned a fake cm value — replaced with accurate relative measure.
+        """
+        if not layers or image_height == 0:
             return 'unknown'
-        
-        # Assume image represents approximately 1 meter of depth
-        # This is a rough estimation that could be calibrated
-        pixel_to_cm_ratio = 100.0 / image_height  # 100cm total depth
-        
-        total_depth_pixels = sum(layer['thickness_pixels'] for layer in layers)
-        estimated_depth_cm = total_depth_pixels * pixel_to_cm_ratio
-        
+
+        total_pixels = sum(layer['thickness_pixels'] for layer in layers)
+        pct = round((total_pixels / image_height) * 100, 1)
+        return f"{pct}% of image height"
         return f"{estimated_depth_cm:.1f}cm"
     
     def _calculate_layer_confidence(self, layer_analysis):

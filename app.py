@@ -452,18 +452,19 @@ def analyze():
             print(f"[DEBUG] Saved visualization to {out_path}", flush=True)
             vis_url = f"/visualizations/{out_filename}"
         # --- END Visualization ---
-        # --- Further tuning: add more object classes and fallback for screens/monitors ---
-        # Define which objects should actually trigger an unsafe warning
-        critical_keywords = set([
+        # Only block analysis for objects that genuinely mean the image is not a soil scan.
+        # Kept tight on purpose — appliances, furniture, bottles etc. can legitimately
+        # appear in the background of outdoor soil photos and should NOT block analysis.
+        critical_keywords = {
+            # People
             'person', 'human', 'man', 'woman', 'boy', 'girl', 'child', 'face',
-            'laptop', 'computer', 'keyboard', 'mouse', 'tv', 'remote', 'monitor', 'screen',
-            'tablet', 'notebook', 'printer', 'projector', 'camera', 'microwave', 'oven', 'refrigerator', 'toaster', 'sink',
-            'phone', 'cell phone', 'cellphone', 'router', 'modem', 'light', 'lamp', 'stove', 'dishwasher', 'washing machine', 'dryer',
-            'fan', 'air conditioner', 'speaker', 'charger', 'battery', 'cable', 'wire', 'plug', 'adapter', 'extension cord',
-            'power strip', 'outlet', 'switch', 'button', 'lever', 'handle', 'knob', 'dial', 'gauge', 'thermometer', 'barometer',
-            'robot', 'microphone', 'tripod', 'binoculars', 'telescope', 'flashlight', 'candle', 'lighter', 'match', 'fire extinguisher',
-        ])
-        # All other objects (including sports equipment, bottles, birds, etc.) will NOT skip analysis
+            # Screens / computers — indicate the camera is pointed at a device not soil
+            'laptop', 'computer', 'monitor', 'screen', 'tv', 'tablet', 'notebook',
+            # Phones — most likely the user is photographing their own screen
+            'phone', 'cell phone', 'cellphone',
+        }
+        # Everything else (bottles, tools, animals, vehicles, etc.) is ignored —
+        # these objects can appear near a legitimate outdoor soil scan.
         detected_critical = []
         for idx, det in detected_objects.iterrows():
             name_raw = det['name']
@@ -480,7 +481,7 @@ def analyze():
                 'fertility': None,
                 'recommendation': 'unsafe',
                 'reason': f'Critical object detected: {object_list}. Vegetation analysis skipped.',
-                'ndvi': None,
+                'vari': None,
                 'warnings': warning_msgs,
                 'soil_type': soil_type
             }
@@ -549,14 +550,20 @@ def analyze():
 
     ndvi = None
     try:
-        red = img_np[:,:,0].astype(float)
+        red   = img_np[:,:,0].astype(float)
         green = img_np[:,:,1].astype(float)
-        ndvi = (green - red) / (green + red + 1e-5)
-        ndvi_mean = float(np.mean(ndvi))
+        blue  = img_np[:,:,2].astype(float)
+        # VARI (Visible Atmospherically Resistant Index)
+        # Correct formula for RGB cameras — NOT NDVI (which needs near-infrared).
+        # VARI = (green - red) / (green + red - blue)
+        # Kept as ndvi_mean variable name for API compatibility with frontend.
+        vari = (green - red) / (green + red - blue + 1e-5)
+        vari = np.clip(vari, -1.0, 1.0)  # clip extreme values near zero denominator
+        ndvi_mean = float(np.mean(vari))
         ndvi_mean = round(ndvi_mean, 3)
     except Exception:
         ndvi_mean = None
-        warning_msgs.append("NDVI calculation failed.")
+        warning_msgs.append("VARI calculation failed.")
 
     green_mask = (img_np[:,:,1] > 100) & (img_np[:,:,1] > img_np[:,:,0]) & (img_np[:,:,1] > img_np[:,:,2])
     green_percent = float(np.sum(green_mask)) / green_mask.size * 100
@@ -688,7 +695,7 @@ def analyze():
         # 0-50+ is typical range; 50+ is "very structured"
         return min(val / 50.0, 1.0) * 100
 
-    # Helper: normalize NDVI (-1 to +1 -> 0 to 100)
+    # Helper: normalize VARI (-1 to +1 -> 0 to 100)
     def normalize_ndvi(val):
         if val is None:
             return 0
@@ -787,7 +794,7 @@ def analyze():
             'fertility': None,
             'recommendation': recommendation,
             'reason': reason,
-            'ndvi': None,
+            'vari': None,
             'warnings': warning_msgs,
             'mean_color': mean_color,
             'laplacian_variance': laplacian_variance,
@@ -1006,7 +1013,7 @@ def analyze():
             'fertility': fertility,
             'recommendation': recommendation,
             'reason': reason,
-            'ndvi': ndvi_mean,
+            'vari': ndvi_mean,
             'warnings': warning_msgs,
             'mean_color': mean_color,
             'laplacian_variance': laplacian_variance,
@@ -1050,7 +1057,7 @@ def analyze():
         'fertility': fertility,
         'recommendation': recommendation,
         'reason': reason,
-        'ndvi': ndvi_mean,
+        'vari': ndvi_mean,
         'warnings': '; '.join(warning_msgs),
         'cnn_soil_pred_label': cnn_soil_pred_label,
         'cnn_soil_pred_prob': cnn_soil_pred_prob
@@ -1077,7 +1084,7 @@ def analyze():
         'fertility': fertility,
         'recommendation': recommendation,
         'reason': reason,
-        'ndvi': ndvi_mean,
+        'vari': ndvi_mean,
         'warnings': warning_msgs,
         'mean_color': mean_color,
         'laplacian_variance': laplacian_variance,
