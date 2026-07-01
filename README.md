@@ -1,9 +1,8 @@
 <div align="center">
-
 <h1>🌱</h1>
-<img src="https://readme-typing-svg.demolab.com?font=Sora&weight=700&size=36&pause=1000&color=2D6A4F&center=true&vCenter=true&width=700&height=80&lines=Greenspace+Backend;Soil+Intelligence+Engine;Powered+by+Sage+AI" alt="Greenspace — Powered by Sage" />
-<br/>
+<img src="https://readme-typing-svg.demolab.com?font=Sora&weight=700&size=36&pause=1000&color=2D6A4F&center=true&vCenter=true&width=700&height=80&lines=Greenspace+Backend;Soil+Intelligence+Engine;Powered+by+Sage+AI" alt="Greenspace — Powered by Sage AI" />
 
+<br/>
 <img src="https://img.shields.io/badge/Model-Sage%20%7C%20EfficientNet--B0-4CAF50?style=for-the-badge&logo=pytorch&logoColor=white" />
 <img src="https://img.shields.io/badge/Safety-YOLOv5x-FF6B35?style=for-the-badge&logo=pytorch&logoColor=white" />
 <img src="https://img.shields.io/badge/Framework-Flask-000000?style=for-the-badge&logo=flask&logoColor=white" />
@@ -31,20 +30,20 @@
 </div>
 ## 📖 Table of Contents
 
-- [What It Does](#-what-it-does)
-- [How It Works](#-how-it-works)
-- [Tech Stack](#-tech-stack)
-- [Model Training](#-model-training)
-- [API Endpoints](#-api-endpoints)
-- [Project Structure](#-project-structure)
-- [Setup and Running](#-setup-and-running)
-- [Progress Level](#-progress-level)
-- [Upcoming Improvements](#-upcoming-improvements)
+- [What It Does](#what-it-does)
+- [How It Works](#how-it-works)
+- [Tech Stack](#tech-stack)
+- [Model Training](#model-training)
+- [API Endpoints](#api-endpoints)
+- [Project Structure](#project-structure)
+- [Setup and Running](#setup-and-running)
+- [Progress Level](#progress-level)
+- [Upcoming Improvements](#upcoming-improvements)
 
-## 🌍 What It Does
+---
+## 🌍 What It Does <a id="what-it-does"></a>
 
 Greenspace gives farmers, gardeners, and agricultural researchers an instant, camera-based soil assessment tool — no lab equipment, no soil sensors, just a smartphone.
-
 ```
 📸 User takes a photo of soil
         ↓
@@ -68,7 +67,7 @@ Greenspace gives farmers, gardeners, and agricultural researchers an instant, ca
 | 🟡 **Semi-Vegetative** | 30 – 60% | Moderate potential, improvement recommended |
 | 🟢 **Suspected Fertile** | 80 – 95% | Rich soil, suitable for most crops |
 
-## ⚙️ How It Works
+## ⚙️ How It Works <a id="how-it-works"></a>
 
 ### 1 — Safety Filter (YOLOv5x)
 
@@ -107,7 +106,7 @@ Using **Sobel gradients**, **texture variance**, and **KMeans clustering**, the 
 
 > ⚠️ Layer thickness is reported as **% of image height**, not cm. Absolute depth requires a known reference object in the frame (ruler, coin, etc.).
 
-## 🛠️ Tech Stack
+## 🛠️ Tech Stack <a id="tech-stack"></a>
 
 | Layer | Technology |
 |---|---|
@@ -124,7 +123,7 @@ Using **Sobel gradients**, **texture variance**, and **KMeans clustering**, the 
 | **Report Generation** | ReportLab (PDF training reports) |
 | **Frontend** | React Native (TypeScript) |
 
-## 🏋️ Model Training
+## 🏋️ Model Training <a id="model-training"></a>
 
 ### Dataset
 
@@ -134,7 +133,6 @@ land classification v2/
 ├── semi-vegetative/    ~165 images
 └── suspected-fertile/  ~160 images
 ```
-
 > ⚠️ Class imbalance exists. Handled via `WeightedRandomSampler` and weighted loss.
 
 ### Training Pipeline
@@ -170,8 +168,7 @@ python ml/training/train.py
 - Live dashboard at [wandb.ai](https://wandb.ai) during training
 
 ---
-
-## 🌐 API Endpoints
+## 🌐 API Endpoints <a id="api-endpoints"></a>
 
 ### Flask (port 8080)
 
@@ -202,7 +199,11 @@ python ml/training/train.py
 | `live_preview_frame` | Client → Server | Send base64 frame |
 | `live_preview_result` | Server → Client | Return detections |
 
-## 🚀 Setup and Running
+---
+
+---
+
+## 🚀 Setup and Running <a id="setup-and-running"></a>
 
 ### Prerequisites
 
@@ -218,19 +219,21 @@ Create a `.env` file at the project root:
 ```env
 BACKEND_URL=http://0.0.0.0:8080
 FLASK_SECRET_KEY=your-secret-key
-SUPABASE_URL=https://your-project.supabase.co
 WANDB_API_KEY=your-wandb-key
 ```
+
 ### Run the Backend
 
 ```bash
 python app.py
 ```
+
 ### Run the Chatbot API (separate process)
 
 ```bash
 uvicorn chatbot_api:app --port 8001 --reload
 ```
+
 ### Retrain Sage
 
 ```bash
@@ -240,7 +243,8 @@ python ml/training/prepare_training_data.py
 # Step 2 — train (live charts stream to wandb.ai)
 python ml/training/train.py
 ```
-## 📊 Progress Level
+---
+## 📊 Progress Level <a id="progress-level"></a>
 
 ```
 Overall System          ████████████████░░░░  80%
@@ -254,10 +258,11 @@ Chatbot                 ██████████████████�
 WebSocket Live Preview  ████████████████░░░░  80%
 Frontend Integration    ████████████████░░░░  80%
 ```
+
 > **Sage's accuracy is the primary bottleneck.** Currently ~429 training images across 3 classes with imbalance. Target is 500+ per class (1,500 total) for production-quality accuracy.
 
 ---
-## 🔮 Upcoming Improvements
+## 🔮 Upcoming Improvements <a id="upcoming-improvements"></a>
 
 ### 🧠 Sage Model Quality
 
@@ -289,7 +294,6 @@ Frontend Integration    ████████████████░░�
 - [ ] Rate limiting on `/analyze` endpoint
 
 ---
-
 <div align="center">
 
 **Built with 💚 for sustainable agriculture**
@@ -299,14 +303,15 @@ Frontend Integration    ████████████████░░�
 <img src="https://img.shields.io/badge/Deployed%20on-Flask-000000?style=flat-square&logo=flask&logoColor=white" />
 
 <br/><br/>
+
 <img src="https://img.shields.io/badge/%F0%9F%87%BF%F0%9F%87%BC%20Made%20in%20Zimbabwe%20by-Witness%20Musonza-006400?style=for-the-badge" />
 
 <br/>
+
 <img src="https://img.shields.io/badge/Professional%20Pseudonym-Sage-2D6A4F?style=flat-square" />
 <img src="https://img.shields.io/badge/%C2%A9%202025-Witness%20Musonza%20%E2%80%93%20All%20Rights%20Reserved-black?style=flat-square" />
 
 <br/><br/>
 
 *© 2025 Witness Musonza · Professional pseudonym: **Sage** · All rights reserved.*
-
 </div>
