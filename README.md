@@ -35,7 +35,6 @@
 - [Tech Stack](#tech-stack)
 - [Model Training](#model-training)
 - [API Endpoints](#api-endpoints)
-- [Project Structure](#project-structure)
 - [Setup and Running](#setup-and-running)
 - [Progress Level](#progress-level)
 - [Upcoming Improvements](#upcoming-improvements)
