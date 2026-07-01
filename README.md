@@ -1,6 +1,5 @@
 <div align="center">
-<h1>🌱</h1>
-<img src="https://readme-typing-svg.demolab.com?font=Sora&weight=700&size=36&pause=1000&color=2D6A4F&center=true&vCenter=true&width=700&height=80&lines=Greenspace+Backend;Soil+Intelligence+Engine;Powered+by+Sage+AI" alt="Greenspace — Powered by Sage AI" />
+<img src="https://readme-typing-svg.demolab.com?font=Sora&weight=700&size=36&pause=1000&color=2D6A4F&center=true&vCenter=true&width=700&height=80&lines=Greenspace+ML;Soil+Intelligence+Engine;Powered+by+Sage+AI" alt="Greenspace — Powered by Sage AI" />
 
 <br/>
 <img src="https://img.shields.io/badge/Model-Sage%20%7C%20EfficientNet--B0-4CAF50?style=for-the-badge&logo=pytorch&logoColor=white" />
