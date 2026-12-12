@@ -1,0 +1,15 @@
+{
+  "name": "greenspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GreenSpace monorepo — React Native frontend + Python backend",
+  "scripts": {
+    "frontend": "pnpm --filter frontend start",
+    "frontend:android": "pnpm --filter frontend android",
+    "frontend:ios": "pnpm --filter frontend ios",
+    "frontend:web": "pnpm --filter frontend web"
+  },
+  "workspaces": [
+    "frontend"
+  ]
+}

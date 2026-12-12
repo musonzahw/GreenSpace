@@ -1,0 +1,27 @@
+# ── Root-level ignores (workspace-wide) ──────────────────────────────────────
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Python virtualenvs at root
+.venv/
+venv/
+
+# Node (root-level, if any)
+node_modules/
+
+# Logs
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
