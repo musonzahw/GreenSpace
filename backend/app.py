@@ -165,40 +165,124 @@ if yolo_model is None:
 
 
 # --- Soil/Land CNN Model Loading (Robust) ---
-CNN_SOIL_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'soil_classifier.pt')
+# Priority: soil_classifier_best.pt (from Kaggle training) → soil_classifier.pt (legacy)
+_MODELS_DIR = os.path.join(os.path.dirname(__file__), 'models')
+CNN_SOIL_MODEL_PATH = (
+    os.path.join(_MODELS_DIR, 'soil_classifier_best.pt')
+    if os.path.exists(os.path.join(_MODELS_DIR, 'soil_classifier_best.pt'))
+    else os.path.join(_MODELS_DIR, 'soil_classifier.pt')
+)
+
 cnn_soil_model = None
 cnn_soil_class_names = None
 cnn_soil_transform = None
 
 import torch.nn as nn
-from torchvision import models, transforms
+from torchvision import transforms
+
+_CNN_MEAN = [0.485, 0.456, 0.406]
+_CNN_STD  = [0.229, 0.224, 0.225]
+
+# Architectures the checkpoint might have been trained with, tried in order
+_ARCH_CANDIDATES = [
+    ('tf_efficientnetv2_s.in21k_ft_in1k', 384),  # new strong model
+    ('efficientnet_b0',                    224),  # previous Kaggle model
+]
 
 def load_cnn_model(model_path):
+    """Load the strongest available checkpoint.
+
+    Priority order:
+    1. EfficientNetV2-S  (trained with train_kaggle.ipynb v2)
+    2. EfficientNet-B0   (trained with train_kaggle.ipynb v1)
+    3. ResNet18          (legacy local training)
+    """
     try:
-        checkpoint = torch.load(model_path, map_location='cpu')
+        checkpoint  = torch.load(model_path, map_location='cpu')
         class_names = checkpoint['class_names']
-        model = models.resnet18(pretrained=False)
-        model.fc = nn.Linear(model.fc.in_features, len(class_names))
-        model.load_state_dict(checkpoint['model_state_dict'])
+        # Checkpoint may store which arch was used
+        saved_arch  = checkpoint.get('model_arch', None)
+
+        import timm
+
+        # Build candidate list — put saved_arch first if present
+        arch_list = _ARCH_CANDIDATES[:]
+        if saved_arch and not any(saved_arch == a for a, _ in arch_list):
+            arch_list.insert(0, (saved_arch, 384))
+
+        model = None
+        img_size = 224
+        for arch, size in arch_list:
+            try:
+                m = timm.create_model(arch, pretrained=False, num_classes=len(class_names))
+                m.load_state_dict(checkpoint['model_state_dict'])
+                model    = m
+                img_size = size
+                print(f"[CNN] Loaded {arch} (img_size={size}) from {model_path}")
+                break
+            except Exception:
+                continue
+
+        if model is None:
+            # Legacy ResNet18 fallback
+            from torchvision import models as tvm
+            model = tvm.resnet18(pretrained=False)
+            model.fc = nn.Linear(model.fc.in_features, len(class_names))
+            model.load_state_dict(checkpoint['model_state_dict'])
+            img_size = 224
+            print(f"[CNN] Loaded ResNet18 (legacy) from {model_path}")
+
         model.eval()
-        transform = transforms.Compose([
-            transforms.Resize((224, 224)),
+
+        base_transform = transforms.Compose([
+            transforms.Resize((img_size, img_size)),
             transforms.ToTensor(),
-            transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+            transforms.Normalize(_CNN_MEAN, _CNN_STD)
         ])
-        return model, class_names, transform
+        # TTA transform — slight augmentation averaged at inference
+        tta_transform = transforms.Compose([
+            transforms.Resize((img_size, img_size)),
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomRotation(10),
+            transforms.ColorJitter(brightness=0.1, contrast=0.1),
+            transforms.ToTensor(),
+            transforms.Normalize(_CNN_MEAN, _CNN_STD)
+        ])
+        return model, class_names, base_transform, tta_transform
     except Exception as e:
-        print(f"Error loading CNN model: {e}")
-        return None, None, None
+        print(f"[CNN] Error loading model from {model_path}: {e}")
+        return None, None, None, None
+
+
+def cnn_predict_with_tta(model, img_pil, base_transform, tta_transform, tta_steps=5):
+    """Run TTA inference: average softmax probs over N augmented passes."""
+    probs_sum = None
+    with torch.no_grad():
+        # 1 clean pass + (tta_steps-1) augmented passes
+        for i in range(tta_steps):
+            t   = base_transform if i == 0 else tta_transform
+            inp = t(img_pil).unsqueeze(0)
+            out = model(inp)
+            p   = torch.softmax(out, dim=1).squeeze(0).numpy()
+            probs_sum = p if probs_sum is None else probs_sum + p
+    avg_probs = probs_sum / tta_steps
+    pred_idx  = int(avg_probs.argmax())
+    pred_prob = float(avg_probs[pred_idx])
+    return pred_idx, pred_prob, avg_probs
+
+cnn_soil_model         = None
+cnn_soil_class_names   = None
+cnn_soil_transform     = None
+cnn_soil_tta_transform = None
 
 if os.path.exists(CNN_SOIL_MODEL_PATH):
-    cnn_soil_model, cnn_soil_class_names, cnn_soil_transform = load_cnn_model(CNN_SOIL_MODEL_PATH)
+    cnn_soil_model, cnn_soil_class_names, cnn_soil_transform, cnn_soil_tta_transform = load_cnn_model(CNN_SOIL_MODEL_PATH)
     if cnn_soil_model is not None:
-        print(f"Loaded CNN model from {CNN_SOIL_MODEL_PATH} with classes: {cnn_soil_class_names}")
+        print(f"[CNN] Model ready — classes: {cnn_soil_class_names}")
     else:
-        print(f"Failed to load CNN model from {CNN_SOIL_MODEL_PATH}")
+        print(f"[CNN] Failed to load model from {CNN_SOIL_MODEL_PATH}")
 else:
-    print(f"CNN model file not found at {CNN_SOIL_MODEL_PATH}")
+    print(f"[CNN] No model file found in {_MODELS_DIR}. Place soil_classifier_best.pt there after Kaggle training.")
 
 
 app = Flask(__name__)
@@ -240,25 +324,23 @@ def handle_live_preview_frame(data):
     if yolo_model is not None:
         with torch.no_grad():
             results = yolo_model(np_img)
-    # Run CNN soil classification
-    soil_result = None
+    # Run CNN soil classification with TTA
+    soil_result      = None
+    soil_confidence  = None
     if cnn_soil_model is not None:
-        img_resized = cnn_soil_transform(img)
-        img_resized = img_resized.unsqueeze(0)
-    if cnn_soil_model is not None:
-        img_resized = cnn_soil_transform(img)
-        img_resized = img_resized.unsqueeze(0)
-        with torch.no_grad():
-            output = cnn_soil_model(img_resized)
-            pred = output.argmax(dim=1).item()
-            soil_result = cnn_soil_class_names[pred]
+        pred_idx, pred_prob, _ = cnn_predict_with_tta(
+            cnn_soil_model, img, cnn_soil_transform, cnn_soil_tta_transform, tta_steps=3
+        )
+        soil_result     = cnn_soil_class_names[pred_idx]
+        soil_confidence = round(pred_prob, 3)
         # Prepare detection results
         detection = {}
         if results is not None and hasattr(results, 'pandas'):
             detection['objects'] = results.pandas().xyxy[0].to_dict(orient='records')
         else:
             detection['objects'] = []
-        detection['soil'] = soil_result
+        detection['soil']            = soil_result
+        detection['soil_confidence'] = soil_confidence
         emit('live_preview_result', detection)
 
 # --- Session Security: Secure Cookies and Timeout ---
