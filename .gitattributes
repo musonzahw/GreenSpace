@@ -1,0 +1,32 @@
+# Normalize line endings
+* text=auto
+
+# Force LF for shell scripts and Python
+*.py text eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+
+# Force LF for JS/TS/JSON
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.jsx text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+
+# Force CRLF for Windows-specific files
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files — no line ending conversion
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.pt binary
+*.pth binary
+*.onnx binary
+*.zip binary

@@ -1,0 +1,45 @@
+[project]
+name = "greenspace-backend"
+version = "0.1.0"
+description = "Greenspace soil analysis backend and training tools"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "fastapi>=0.100.0",
+    "uvicorn==0.15.0",
+    "python-dotenv==0.19.0",
+    "pydantic>=2.0.0",
+    "flask>=2.2.0",
+    "flask-cors==3.0.10",
+    "flask-swagger-ui>=4.11.1",
+    "flask-socketio",
+    "numpy>=1.23.0",
+    "pandas>=1.5.0",
+    "opencv-python",
+    "scipy",
+    "matplotlib",
+    "seaborn",
+    "pillow==11.3.0",
+    "torch",
+    "torchvision",
+    "scikit-learn",
+    "wandb",
+    "timm",
+    "reportlab",
+    "requests==2.26.0",
+    "python-jose",
+    "python-multipart==0.0.5",
+    "tqdm",
+    "psutil",
+    "gunicorn",
+]
+
+[dependency-groups]
+dev = [
+    "black==21.7b0",
+    "flake8==3.9.2",
+    "pytest==6.2.5",
+    "jupyter==1.0.0",
+]
+
+[tool.uv]
+package = false

@@ -1,0 +1,52 @@
+# Core
+fastapi>=0.100.0
+uvicorn==0.15.0
+python-dotenv==0.19.0
+pydantic>=2.0.0
+
+# Web Framework
+flask>=2.2.0
+flask-cors==3.0.10
+flask-swagger-ui>=4.11.1
+
+# Real-time WebSocket support
+flask-socketio
+
+# Data Processing
+numpy>=1.23.0
+pandas>=1.5.0
+
+# Computer Vision
+opencv-python
+scipy
+matplotlib
+seaborn
+Pillow==11.3.0
+
+# Machine Learning
+torch
+torchvision
+scikit-learn
+
+# Training & Experiment Tracking
+wandb
+timm
+reportlab
+
+# HTTP
+requests==2.26.0
+python-jose
+
+# Development
+black==21.7b0
+flake8==3.9.2
+pytest==6.2.5
+python-multipart==0.0.5
+tqdm
+psutil
+
+# Jupyter (for notebooks)
+jupyter==1.0.0
+
+# Production
+gunicorn

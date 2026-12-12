@@ -1,0 +1,85 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Environment
+.env
+.env.*
+.venv/
+venv/
+ENV/
+
+# VSCode
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data/Models
+*.h5
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.pb
+*.tflite
+*.npz
+*.npy
+*.csv
+*.log
+*.sqlite3
+*.db
+
+# Runtime-generated folders (keep folder, ignore contents)
+visualizations/*
+!visualizations/.gitkeep
+soil_training_data/*
+!soil_training_data/.gitkeep
+
+# Model weights (too large for git — store separately or use Git LFS)
+models/*
+!models/.gitkeep
+
+# Partial/incomplete downloads
+*.partial
+
+# IDE
+.idea/
+
+# wandb local run logs
+wandb/
+
+# Training dataset images (large binary files)
+land_cnn_split/
+land classification v2/
+
+
+
+# Large files
+*.zip
+*.tar.gz
+*.tar
+*.rar
+*.7z
+*.gz
+*.bz2
+*.xz
+
+# Ignore all site-packages (if present)
+site-packages/
+
+# Ignore torch binaries
+*.dll
+*.lib
+*.bin
+*.pyd

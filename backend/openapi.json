@@ -1,0 +1,495 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Greenspace Backend API",
+    "version": "1.0.0",
+    "description": "HTTP endpoints for the Greenspace soil analysis backend. The live_preview_frame Socket.IO event is not an HTTP endpoint and cannot be tested through Swagger UI."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "Backend status",
+        "responses": {
+          "200": {
+            "description": "Backend status and endpoint list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/test": {
+      "get": {
+        "summary": "Test backend connectivity",
+        "responses": {
+          "200": {
+            "description": "Plain-text connectivity response",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ping": {
+      "get": {
+        "summary": "Ping backend",
+        "responses": {
+          "200": {
+            "description": "Backend is reachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Ping backend",
+        "responses": {
+          "200": {
+            "description": "Backend is reachable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analyze": {
+      "post": {
+        "summary": "Analyze a soil image",
+        "description": "Runs soil analysis and YOLO object detection together. Non-critical object detections are returned in detections alongside the soil results. People, screens, and phones still trigger the existing safety response. YOLO only detects classes supported by its model.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "visualize": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "segmentation_overlay": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "category": {
+                    "type": "string"
+                  },
+                  "multi_layer": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Soil analysis result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "detections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "class": {"type": "string"},
+                          "confidence": {"type": "number"},
+                          "bbox": {"type": "object"}
+                        }
+                      }
+                    },
+                    "detection_count": {"type": "integer"},
+                    "detection_status": {
+                      "type": "string",
+                      "enum": ["ok", "error", "unavailable"]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unreadable image"
+          },
+          "413": {
+            "description": "Image exceeds the 25 MB limit"
+          }
+        }
+      }
+    },
+    "/detect": {
+      "post": {
+        "summary": "Detect objects in an uploaded image",
+        "description": "Runs YOLO detection only; it does not require or perform soil classification. People and other detections are returned as a normal successful response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Object detections, including any detected people",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "detections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "detection_count": {
+                      "type": "integer"
+                    },
+                    "critical_objects_detected": {
+                      "type": "boolean"
+                    },
+                    "critical_detections": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file supplied or uploaded image is invalid"
+          },
+          "503": {
+            "description": "YOLO model is unavailable"
+          },
+          "500": {
+            "description": "YOLO inference failed"
+          }
+        }
+      }
+    },
+    "/analyze-surface": {
+      "post": {
+        "summary": "Estimate visible surface soil texture",
+        "description": "Classifies an uploaded soil image as clay, sandy, silty, peaty, chalky, loamy, or unknown, and returns crop planting guidance for the predicted texture. This visual heuristic is independent of depth and object analysis and is not a substitute for a field or laboratory texture test.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Visual soil-texture estimate and per-class scores",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                  ,"properties": {
+                    "soil_classification": {
+                      "type": "object",
+                      "description": "Predicted soil texture, confidence, and class scores."
+                    },
+                    "planting_guidance": {
+                      "type": "object",
+                      "description": "Generally suitable crops, crops needing stated conditions, more difficult crops, and growing notes for the predicted soil texture."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file supplied or uploaded image is invalid"
+          },
+          "413": {
+            "description": "Image exceeds the 25 MB limit"
+          }
+        }
+      }
+    },
+    "/analyze-depth": {
+      "post": {
+        "summary": "Analyze soil layers and relative depth",
+        "description": "Runs layer and relative depth analysis only. Absolute depth cannot be inferred from a photo without a known scale reference.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Layer boundaries and relative depth results",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file supplied or uploaded image is invalid"
+          },
+          "413": {
+            "description": "Image exceeds the 25 MB limit"
+          }
+        }
+      }
+    },
+    "/analyze-multi-layer": {
+      "post": {
+        "summary": "Analyze soil layers in an image",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "visualize": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "depth_analysis": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Multi-layer analysis result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unreadable image"
+          },
+          "413": {
+            "description": "Image exceeds the 25 MB limit"
+          }
+        }
+      }
+    },
+    "/analyze-frame": {
+      "post": {
+        "summary": "Analyze a base64-encoded video frame",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "frame"
+                ],
+                "properties": {
+                  "frame": {
+                    "type": "string",
+                    "description": "Base64 image data, optionally with a data URL prefix."
+                  },
+                  "timestamp": {
+                    "type": "number"
+                  },
+                  "analysis_type": {
+                    "type": "string",
+                    "default": "real-time"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Frame analysis result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid frame data"
+          }
+        }
+      }
+    },
+    "/validate-accuracy": {
+      "post": {
+        "summary": "Validate analysis consistency for an image",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "num_tests": {
+                    "type": "integer",
+                    "default": 5,
+                    "description": "Supported range is 3-10; other values use the default of 5."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Consistency validation result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unreadable image"
+          }
+        }
+      }
+    },
+    "/visualizations/list": {
+      "get": {
+        "summary": "List generated visualizations",
+        "responses": {
+          "200": {
+            "description": "Available visualization files",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/visualizations/{filename}": {
+      "get": {
+        "summary": "Fetch a visualization image",
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visualization image"
+          },
+          "404": {
+            "description": "Visualization not found"
+          }
+        }
+      }
+    }
+  }
+}
