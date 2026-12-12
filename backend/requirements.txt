@@ -7,7 +7,6 @@ pydantic>=2.0.0
 # Web Framework
 flask>=2.2.0
 flask-cors==3.0.10
-flask-swagger-ui>=4.11.1
 
 # Real-time WebSocket support
 flask-socketio
@@ -18,9 +17,6 @@ pandas>=1.5.0
 
 # Computer Vision
 opencv-python
-scipy
-matplotlib
-seaborn
 Pillow==11.3.0
 
 # Machine Learning
@@ -42,8 +38,6 @@ black==21.7b0
 flake8==3.9.2
 pytest==6.2.5
 python-multipart==0.0.5
-tqdm
-psutil
 
 # Jupyter (for notebooks)
 jupyter==1.0.0

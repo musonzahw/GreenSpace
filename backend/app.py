@@ -1,4 +1,4 @@
-from PIL import Image, ExifTags, ImageOps
+from PIL import Image, ExifTags
 import warnings
 warnings.simplefilter('ignore', Image.DecompressionBombWarning)
 
@@ -10,7 +10,6 @@ import cv2
 import numpy as np
 from flask import Flask, request, jsonify, send_file, send_from_directory
 from flask_cors import CORS
-from flask_swagger_ui import get_swaggerui_blueprint
 from werkzeug.utils import secure_filename
 import os
 import cv2
@@ -53,7 +52,7 @@ except ImportError as e:
     torch = None
 from PIL import Image
 import pandas as pd
-from soil_helpers import soil_texture_score, classify_soil_color_and_structure, enhanced_color_analysis, advanced_texture_analysis, enhanced_soil_classification, classify_visual_soil_texture, get_soil_crop_guidance, multi_layer_soil_analysis, get_comprehensive_fertility_assessment
+from soil_helpers import soil_texture_score, classify_soil_color_and_structure, enhanced_color_analysis, advanced_texture_analysis, enhanced_soil_classification, multi_layer_soil_analysis, get_comprehensive_fertility_assessment
 from fastapi import FastAPI
 from api.routes import forum_api, event_api
 
@@ -72,6 +71,7 @@ if TORCH_AVAILABLE:
 else:
     print("Skipping CUDA and torchvision checks - PyTorch not available")
 
+# Try different YOLOv5 versions in order of preference (largest/most accurate first)
 YOLO_VERSIONS = [
     'yolov5x',  # XLarge (most accurate) - best for person detection
     'yolov5l',  # Large
@@ -86,54 +86,65 @@ last_error = None
 for model_name in YOLO_VERSIONS:
     try:
         print(f"\n{'='*50}")
-        print(f"Attempting to load {model_name}...")
+        print(f"Attempting to load {model_name} locally...")
         print(f"{'='*50}")
+        # Clear CUDA cache to avoid memory issues
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-
+        # Try to load local weights from ./yolov5/<model_name>.pt
         model_path = os.path.join(os.path.dirname(__file__), 'models', f'{model_name}.pt')
-
         if os.path.exists(model_path):
-            print(f"[1/3] Loading from local weights: {model_path}")
-            yolo_model = torch.hub.load(
-                'ultralytics/yolov5',
-                'custom',
-                path=model_path,
-                force_reload=False,
-                verbose=False,
-                trust_repo=True
-            )
-        else:
-            print(f"[1/3] Local weights not found, downloading {model_name} via torch.hub...")
+            print(f"[1/3] Found local weights at {model_path}")
             yolo_model = torch.hub.load(
                 'ultralytics/yolov5',
                 model_name,
-                pretrained=True,
+                source='local',
                 force_reload=False,
-                verbose=False,
+                verbose=True,
+                skip_validation=True,
                 trust_repo=True
             )
-
+            yolo_model.load_state_dict(torch.load(model_path, map_location='cpu')['model'].state_dict(), strict=False)
+        else:
+            print(f"[1/3] Local weights not found, falling back to torch.hub (github)...")
+            yolo_model = torch.hub.load(
+                'ultralytics/yolov5',
+                model_name,
+                source='github',
+                force_reload=False,
+                verbose=True,
+                skip_validation=True,
+                trust_repo=True
+            )
         print(f"[2/3] Setting {model_name} to evaluation mode...")
         yolo_model.eval()
-        print("[3/3] Running test inference...")
+        # Test with a small image
+        print("\nRunning test inference...")
         with torch.no_grad():
             test_img = torch.zeros(1, 3, 320, 320)
             test_results = yolo_model(test_img)
         if hasattr(test_results, 'pandas'):
             detections = test_results.pandas().xyxy[0]
-            print(f"Test inference complete — {len(detections)} detections on blank image.")
-        print(f"✅ {model_name} loaded successfully.")
-        break
-
+            print(f"Test inference detected {len(detections)} objects in test image.")
+        else:
+            print(f"Test inference output type: {type(test_results)}. Output: {test_results}")
+        break  # Exit loop if successful
     except Exception as e:
         last_error = e
-        print(f"\n❌ Failed to load {model_name}: {type(e).__name__}: {str(e)}")
-        print("Trying next model version..." if model_name != YOLO_VERSIONS[-1] else "")
+        print(f"\n❌ Failed to load {model_name} locally or via torch.hub:")
+        print(f"Error type: {type(e).__name__}")
+        print(f"Error message: {str(e)}")
+        print("\nTrying next model version..." if model_name != YOLO_VERSIONS[-1] else "")
+        
+        # Clean up to avoid memory leaks
+        del yolo_model
         yolo_model = None
+        
+        # Add a small delay to avoid rate limiting
         import time
         time.sleep(1)
 
+# If all models failed to load
 if yolo_model is None:
     print("\n\n❌ Failed to load any YOLOv5 model!")
     if last_error is not None:
@@ -152,14 +163,12 @@ if yolo_model is None:
     print("5. Try with a different YOLOv5 version or source")
     print("6. Check if there are any permission issues with the cache directory")
 
+
+# --- Soil/Land CNN Model Loading (Robust) ---
 CNN_SOIL_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'soil_classifier.pt')
-SOIL_TEXTURE_MODEL_PATH = os.path.join(os.path.dirname(__file__), 'models', 'soil_texture_classifier.pt')
 cnn_soil_model = None
 cnn_soil_class_names = None
 cnn_soil_transform = None
-soil_texture_model = None
-soil_texture_class_names = None
-soil_texture_transform = None
 
 import torch.nn as nn
 from torchvision import models, transforms
@@ -191,106 +200,66 @@ if os.path.exists(CNN_SOIL_MODEL_PATH):
 else:
     print(f"CNN model file not found at {CNN_SOIL_MODEL_PATH}")
 
-if os.path.exists(SOIL_TEXTURE_MODEL_PATH):
-    loaded_texture_model, loaded_texture_classes, loaded_texture_transform = load_cnn_model(SOIL_TEXTURE_MODEL_PATH)
-    required_texture_classes = {'chalky', 'clay', 'loamy', 'peaty', 'sandy', 'silty'}
-    if loaded_texture_model is not None and set(loaded_texture_classes) == required_texture_classes:
-        soil_texture_model = loaded_texture_model
-        soil_texture_class_names = loaded_texture_classes
-        soil_texture_transform = loaded_texture_transform
-        print(f"Loaded soil texture CNN from {SOIL_TEXTURE_MODEL_PATH}: {soil_texture_class_names}")
-    else:
-        print(
-            f"Soil texture checkpoint must contain exactly {sorted(required_texture_classes)}; "
-            "using visual heuristic until a valid checkpoint is installed."
-        )
-else:
-    print(f"Soil texture CNN not found at {SOIL_TEXTURE_MODEL_PATH}; visual heuristic will be used.")
 
 app = Flask(__name__)
+# Load image analysis IP address from .env
 IMAGE_ANALYSIS_IP = os.environ.get('BACKEND_URL')
 print(f"[CONFIG] Image analysis IP loaded from .env: {IMAGE_ANALYSIS_IP}")
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "dev-secret")
 CORS(app)
+# Rate limiting disabled for continuous scanning
+# limiter = Limiter(
+#     get_remote_address,
+#     app=app,
+#     default_limits=[" 15 per hour"]  # Change as needed
+# )
 
+# Real-time WebSocket support
 from flask_socketio import SocketIO, emit
 import os
 
+# Get IP from environment or use default
 BACKEND_URL_ENV = os.environ.get("BACKEND_URL", "http://0.0.0.0:8080")
+# Extract just the IP address (remove http:// and port)
 BACKEND_IP = BACKEND_URL_ENV.replace("http://", "").replace("https://", "").split(":")[0]
 print(f"[CONFIG] SocketIO will bind to: {BACKEND_IP}")
 
 socketio = SocketIO(app, cors_allowed_origins="*", host=BACKEND_IP)
 
-swaggerui_blueprint = get_swaggerui_blueprint(
-    "/docs",
-    "/openapi.json",
-    config={"app_name": "Greenspace Backend API"},
-)
-app.register_blueprint(swaggerui_blueprint, url_prefix="/docs")
-
+# --- Live Preview WebSocket Endpoint ---
 @socketio.on('live_preview_frame')
 def handle_live_preview_frame(data):
+    # Expect data['image'] as base64 encoded image
     import base64
     import io
-    try:
-        if not isinstance(data, dict) or not data.get('image'):
-            raise ValueError("Missing base64 image in 'image' field")
-
-        image_data = data['image']
-        if 'base64,' in image_data:
-            image_data = image_data.split('base64,', 1)[1]
-        img_bytes = base64.b64decode(image_data, validate=True)
-        img = Image.open(io.BytesIO(img_bytes)).convert('RGB')
-        np_img = np.array(img)
-    except Exception as e:
-        error = {'error': f'Invalid frame image: {str(e)}'}
-        emit('live_preview_error', error)
-        return error
-
-    detection = {
-        'objects': [],
-        'soil': None,
-        'detection_status': 'unavailable' if yolo_model is None else 'ok',
-        'soil_status': 'unavailable' if cnn_soil_model is None else 'ok',
-    }
-
+    img_bytes = base64.b64decode(data['image'])
+    img = Image.open(io.BytesIO(img_bytes)).convert('RGB')
+    np_img = np.array(img)
+    # Run YOLO detection
+    results = None
     if yolo_model is not None:
-        try:
-            with torch.no_grad():
-                results = yolo_model(np_img)
-            if results is not None and hasattr(results, 'pandas'):
-                detection['objects'] = results.pandas().xyxy[0].to_dict(orient='records')
-        except Exception as e:
-            app.logger.exception("Live-preview YOLO inference failed")
-            detection['detection_status'] = 'error'
-            detection['detection_error'] = str(e)
-
+        with torch.no_grad():
+            results = yolo_model(np_img)
+    # Run CNN soil classification
+    soil_result = None
     if cnn_soil_model is not None:
-        try:
-            img_resized = cnn_soil_transform(img).unsqueeze(0)
-            with torch.no_grad():
-                output = cnn_soil_model(img_resized)
-                pred = output.argmax(dim=1).item()
-            detection['soil'] = cnn_soil_class_names[pred]
-        except Exception as e:
-            app.logger.exception("Live-preview soil classification failed")
-            detection['soil_status'] = 'error'
-            detection['soil_error'] = str(e)
-
-    emit('live_preview_result', detection)
-    return detection
-
-@socketio.on('socket_ping')
-def handle_socket_ping(data=None):
-    response = {
-        'status': 'ok',
-        'message': 'Socket.IO connection is working',
-        'client_timestamp': data.get('timestamp') if isinstance(data, dict) else None,
-        'server_timestamp': time.time(),
-    }
-    emit('socket_pong', response)
-    return response
+        img_resized = cnn_soil_transform(img)
+        img_resized = img_resized.unsqueeze(0)
+    if cnn_soil_model is not None:
+        img_resized = cnn_soil_transform(img)
+        img_resized = img_resized.unsqueeze(0)
+        with torch.no_grad():
+            output = cnn_soil_model(img_resized)
+            pred = output.argmax(dim=1).item()
+            soil_result = cnn_soil_class_names[pred]
+        # Prepare detection results
+        detection = {}
+        if results is not None and hasattr(results, 'pandas'):
+            detection['objects'] = results.pandas().xyxy[0].to_dict(orient='records')
+        else:
+            detection['objects'] = []
+        detection['soil'] = soil_result
+        emit('live_preview_result', detection)
 
 # --- Session Security: Secure Cookies and Timeout ---
 app.config['SESSION_COOKIE_SECURE'] = True  # Only send cookies over HTTPS
@@ -304,7 +273,6 @@ app.permanent_session_lifetime = timedelta(minutes=30)  # Auto-logout after 30 m
 # app.include_router(event_api.router, prefix="/events", tags=["events"])
 
 CSV_FILE = 'land_classification_results.csv'
-MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 def load_image_with_orientation(file_stream):
     img = Image.open(file_stream).convert('RGB')
@@ -331,25 +299,6 @@ def load_image_with_orientation(file_stream):
     # Resize to 640x640 for YOLOv5
     img = img.resize((640, 640))
     return img
-
-def load_analysis_upload():
-    """Load a bounded multipart image upload for standalone analysis endpoints."""
-    file = request.files.get('file')
-    if file is None or not file.filename:
-        return None, (jsonify({'error': 'No image supplied in the "file" field.'}), 400)
-
-    image_bytes = file.stream.read(MAX_UPLOAD_BYTES + 1)
-    if len(image_bytes) > MAX_UPLOAD_BYTES:
-        return None, (jsonify({'error': 'File too large. Max 25MB allowed.'}), 413)
-
-    try:
-        with Image.open(BytesIO(image_bytes)) as source_image:
-            image = ImageOps.exif_transpose(source_image).convert('RGB')
-            image.thumbnail((640, 640))
-    except (OSError, ValueError) as error:
-        return None, (jsonify({'error': f'Invalid or unreadable image: {error}'}), 400)
-
-    return np.asarray(image), None
 
 def enhance_image_clahe(np_img):
     # Convert to LAB color space for better lightness enhancement
@@ -456,8 +405,6 @@ def analyze():
 
     warning_msgs = []
     min_width, min_height = 128, 128
-    object_detections = []
-    detection_status = 'unavailable' if yolo_model is None else 'pending'
     if img_np.shape[0] < min_height or img_np.shape[1] < min_width:
         warning_msgs.append(f"Image resolution is low: {img_np.shape[1]}x{img_np.shape[0]}. Results may be inaccurate.")
 
@@ -483,20 +430,6 @@ def analyze():
         detected_objects = detections[detections['confidence'] >= confidence_threshold]
         detected_names = detected_objects['name'].tolist()
         detected_count = len(detected_objects)
-        object_detections = [
-            {
-                'class': str(det['name']),
-                'confidence': float(det['confidence']),
-                'bbox': {
-                    'xmin': float(det['xmin']),
-                    'ymin': float(det['ymin']),
-                    'xmax': float(det['xmax']),
-                    'ymax': float(det['ymax']),
-                },
-            }
-            for _, det in detected_objects.iterrows()
-        ]
-        detection_status = 'ok'
         print(f"[DEBUG] Found {detected_count} object(s) with confidence >= {confidence_threshold}")
         print(f"[DEBUG] YOLO detected: {detected_names}", flush=True)
         # --- NEW: Visualization ---
@@ -550,10 +483,7 @@ def analyze():
                 'reason': f'Critical object detected: {object_list}. Vegetation analysis skipped.',
                 'vari': None,
                 'warnings': warning_msgs,
-                'soil_type': soil_type,
-                'detections': object_detections,
-                'detection_count': len(object_detections),
-                'detection_status': detection_status,
+                'soil_type': soil_type
             }
             if vis_url:
                 response['visualization_url'] = vis_url
@@ -584,14 +514,14 @@ def analyze():
             brown_overlay_path = os.path.join(vis_dir, brown_overlay_filename)
             cv2.imwrite(brown_overlay_path, cv2.cvtColor(brown_overlay, cv2.COLOR_RGB2BGR))
             brown_mask_url = f"/visualizations/{brown_overlay_filename}"
-           
+            # --- Segmentation Overlay (YOLOv5) ---
             if segmentation_overlay and hasattr(results, 'masks') and results.masks is not None:
                 try:
                     mask_img = img_np.copy()
-                    masks = results.masks.data.cpu().numpy() 
+                    masks = results.masks.data.cpu().numpy()  # (N, H, W)
                     for mask in masks:
                         colored_mask = np.zeros_like(mask_img)
-                        colored_mask[mask > 0.5] = [0, 255, 0]
+                        colored_mask[mask > 0.5] = [0, 255, 0]  # Green overlay for mask
                         mask_img = cv2.addWeighted(mask_img, 1.0, colored_mask, 0.5, 0)
                     seg_overlay_filename = f"segmentation_overlay_{file.filename or 'output.jpg'}"
                     seg_overlay_path = os.path.join(vis_dir, seg_overlay_filename)
@@ -600,10 +530,9 @@ def analyze():
                     print(f"[DEBUG] Saved segmentation overlay to {seg_overlay_path}", flush=True)
                 except Exception as e:
                     print(f"[ERROR] Segmentation overlay failed: {e}")
-       
+        # --- END Green/Brown Mask Visualization ---
     except Exception as e:
         warning_msgs.append(f'YOLOv5 person detection failed: {str(e)}')
-        detection_status = 'unavailable' if yolo_model is None else 'error'
         print(f'[ERROR] YOLOv5 detection failed: {e}')
 
     try:
@@ -616,14 +545,20 @@ def analyze():
     except Exception:
         warning_msgs.append("Blur detection failed.")
 
+        warning_msgs.append(f'YOLOv5 person detection failed: {str(e)}')
+        print(f'[ERROR] YOLOv5 detection failed: {e}')
+
     ndvi = None
     try:
         red   = img_np[:,:,0].astype(float)
         green = img_np[:,:,1].astype(float)
         blue  = img_np[:,:,2].astype(float)
-       
+        # VARI (Visible Atmospherically Resistant Index)
+        # Correct formula for RGB cameras — NOT NDVI (which needs near-infrared).
+        # VARI = (green - red) / (green + red - blue)
+        # Kept as ndvi_mean variable name for API compatibility with frontend.
         vari = (green - red) / (green + red - blue + 1e-5)
-        vari = np.clip(vari, -1.0, 1.0)
+        vari = np.clip(vari, -1.0, 1.0)  # clip extreme values near zero denominator
         ndvi_mean = float(np.mean(vari))
         ndvi_mean = round(ndvi_mean, 3)
     except Exception:
@@ -642,10 +577,13 @@ def analyze():
     brown_percent = round(brown_percent, 2)
 
     vegetation = green_percent
-    soil_like_percent = 0 
+
+    # --- Improved soil color and structure analysis ---
+    soil_like_percent = 0  # Default to 0 to avoid UnboundLocalError
     soil_features = classify_soil_color_and_structure(img_np, green_mask)
     soil_texture = soil_texture_score(img_np, green_mask)
 
+    # --- Enhanced Phase 1 Soil Analysis with Multi-Layer Support ---
     multi_layer_enabled = request.form.get('multi_layer', 'true').lower() == 'true'
     multi_layer_result = None
     comprehensive_fertility = None
@@ -653,6 +591,7 @@ def analyze():
     try:
         print(f"[DEBUG] Attempting enhanced Phase 1 soil analysis (multi-layer: {multi_layer_enabled})")
         
+        # Test imports individually
         try:
             from soil_helpers import enhanced_color_analysis
             print(f"[DEBUG] enhanced_color_analysis imported successfully")
@@ -673,7 +612,8 @@ def analyze():
         except ImportError as e:
             print(f"[DEBUG] Failed to import enhanced_soil_classification: {e}")
             raise
-    
+        
+        # Multi-layer analysis (if enabled)
         if multi_layer_enabled:
             try:
                 from soil_helpers import multi_layer_soil_analysis
@@ -681,6 +621,7 @@ def analyze():
                 multi_layer_result = multi_layer_soil_analysis(img_np, green_mask)
                 print(f"[DEBUG] Multi-layer analysis completed: {multi_layer_result.get('analysis_mode', 'unknown')}")
                 
+                # Get comprehensive fertility assessment
                 if 'multi_layer_analysis' in multi_layer_result:
                     comprehensive_fertility = get_comprehensive_fertility_assessment(multi_layer_result['multi_layer_analysis'])
                     print(f"[DEBUG] Comprehensive fertility assessment: {comprehensive_fertility.get('overall_fertility', 'unknown')}")
@@ -690,21 +631,24 @@ def analyze():
                 multi_layer_result = {'error': str(e)}
         
         print(f"[DEBUG] All imports successful, starting analysis")
-     
+        
+        # Extract enhanced color features
         try:
             color_features = enhanced_color_analysis(img_np, green_mask)
             print(f"[DEBUG] Enhanced color features extracted successfully")
         except Exception as e:
             print(f"[DEBUG] Enhanced color analysis failed: {e}")
             raise
-   
+        
+        # Extract advanced texture features
         try:
             texture_features = advanced_texture_analysis(img_np, green_mask)
             print(f"[DEBUG] Advanced texture features extracted successfully")
         except Exception as e:
             print(f"[DEBUG] Advanced texture analysis failed: {e}")
             raise
-     
+        
+        # Use enhanced classification with confidence scoring
         try:
             soil_result = enhanced_soil_classification(color_features, texture_features)
             print(f"[DEBUG] Enhanced soil classification completed successfully")
@@ -713,7 +657,8 @@ def analyze():
             raise
         
         print(f"[DEBUG] Enhanced soil analysis result: {soil_result}")
-      
+        
+        # Extract values for compatibility
         soil_type = soil_result['soil_type']
         confidence = soil_result['confidence']
         fertility_level, fertility_confidence = soil_result['fertility_level']
@@ -722,7 +667,7 @@ def analyze():
         
     except ImportError as e:
         print(f"[DEBUG] Enhanced soil analysis not available, using fallback: {e}")
-        
+        # Fallback to original method
         from soil_helpers import classify_soil_type
         soil_type = classify_soil_type(img_np, green_mask, soil_texture)
         confidence = 0.7
@@ -730,7 +675,7 @@ def analyze():
         fertility_confidence = confidence
     except Exception as e:
         print(f"[DEBUG] Enhanced soil analysis failed with exception, using fallback: {e}")
-        
+        # Fallback to original method
         from soil_helpers import classify_soil_type
         soil_type = classify_soil_type(img_np, green_mask, soil_texture)
         confidence = 0.7
@@ -741,12 +686,16 @@ def analyze():
         warning_msgs.append(f'Soil type classification failed: {str(e)}')
         print(f"[DEBUG] Exception in classify_soil_type: {e}")
 
-    fertility = None 
+    # --- Fertility % Calculation ---
+    # (Moved here to ensure all variables are defined)
+    fertility = None  # Default
 
+    # Helper: normalize soil texture (Laplacian variance)
     def normalize_soil_texture(val):
-        
+        # 0-50+ is typical range; 50+ is "very structured"
         return min(val / 50.0, 1.0) * 100
 
+    # Helper: normalize VARI (-1 to +1 -> 0 to 100)
     def normalize_ndvi(val):
         if val is None:
             return 0
@@ -755,15 +704,19 @@ def analyze():
     normalized_soil_texture = normalize_soil_texture(soil_texture)
     normalized_ndvi = normalize_ndvi(ndvi_mean)
 
+    # DEBUG: Print CNN output and confidence
     print(f"[DEBUG] CNN soil label: {cnn_soil_pred_label}")
     print(f"[DEBUG] CNN confident: {cnn_confident}")
 
+    # Fertility calculation will be done after CNN prediction (moved below)
+
+    # Normalize true_label for robust matching and map variants
     if true_label:
         import re
         true_label_raw = true_label  # Save for debug
         true_label = true_label.replace('_', ' ').replace('-', ' ')
         true_label = re.sub(r'\s+', ' ', true_label).strip().lower()
-        
+        # Expanded mapping for label variants
         label_map = {
             'barren': 'barren',
             'barren land': 'barren',
@@ -807,14 +760,18 @@ def analyze():
         print(f"[DEBUG] green_percent: {green_percent}, brown_percent: {brown_percent}", flush=True)
         true_label = mapped_label
 
+    # --- Soil color analysis for fertility/barren detection ---
+    # Mask out green areas to focus on soil
     avg_r, avg_g, avg_b = soil_features['avg_r'], soil_features['avg_g'], soil_features['avg_b']
     is_deep_brown = soil_features['is_brown'] and soil_features['is_dark']
     is_desert_like = soil_features['is_desert']
     is_red_soil = soil_features['is_reddish']
- 
+    # Lowered structure threshold for more sensitivity to fertile soil
     has_structure = soil_texture > 20
     is_dark = soil_features['is_dark']
 
+    # --- NEW: Require minimum soil-like area for any planting recommendation ---
+    # Define soil-like mask (brown, reddish, desert, or dark)
     soil_like_mask = (
         ((img_np[:,:,0] > 90) & (img_np[:,:,1] > 60) & (img_np[:,:,2] < 70) & (img_np[:,:,0] > img_np[:,:,1]) & (img_np[:,:,1] > img_np[:,:,2])) |  # brown
         ((img_np[:,:,0] > 120) & (img_np[:,:,1] < 90) & (img_np[:,:,2] < 90)) |  # reddish
@@ -824,6 +781,7 @@ def analyze():
     soil_like_percent = float(np.sum(soil_like_mask)) / soil_like_mask.size * 100
     soil_like_percent = round(soil_like_percent, 2)
 
+    # If soil-like area is too small AND no critical object/person detected, do not recommend planting
     if soil_like_percent < 15 and not detected_critical:
         recommendation = None
         reason = 'Failed to analyse image. Unidentified category.'
@@ -843,11 +801,11 @@ def analyze():
             'soil_type': soil_type,
             'soil_like_percent': soil_like_percent
         })
-
+    # --- CNN model variables always defined ---
     cnn_soil_pred_label = None
     cnn_soil_pred_prob = None
     cnn_confident = False
-   
+    # --- Soil/Land CNN Model Inference (NEW, SAFE) ---
     if cnn_soil_model is not None and cnn_soil_class_names is not None and soil_like_percent >= 15:
         try:
             pil_img = Image.fromarray(img_np)
@@ -859,13 +817,13 @@ def analyze():
                 cnn_soil_pred_label = cnn_soil_class_names[pred_idx]
                 cnn_soil_pred_prob = probs[0, pred_idx].item()
             print(f"[CNN SOIL MODEL] Predicted: {cnn_soil_pred_label} (prob={cnn_soil_pred_prob:.2f})")
-            
+            # Use CNN model prediction as true_label if confidence is high
             if cnn_soil_pred_prob > 0.7:
                 true_label = cnn_soil_pred_label
                 cnn_confident = True
         except Exception as e:
             print(f"[CNN SOIL MODEL] Inference failed: {e}")
-   
+    # --- CNN-Driven Recommendation/Reason: must come BEFORE rule-based logic ---
     if cnn_confident and cnn_soil_pred_label:
         print(f"[DEBUG] Entered CNN confident block")
         print(f"[DEBUG] CNN RAW LABEL: {cnn_soil_pred_label}, PROB: {cnn_soil_pred_prob}")
@@ -1062,9 +1020,6 @@ def analyze():
             'soil_like_percent': soil_like_percent,
             'cnn_soil_pred_label': cnn_soil_pred_label,
             'cnn_soil_pred_prob': cnn_soil_pred_prob,
-            'detections': object_detections,
-            'detection_count': len(object_detections),
-            'detection_status': detection_status,
             # Enhanced Phase 1 results - included in ALL cases
             'enhanced_soil_analysis': enhanced_soil_analysis_data,
             **({'visualization_url': vis_url} if visualize and 'vis_url' in locals() and vis_url else {}),
@@ -1137,9 +1092,6 @@ def analyze():
         'soil_like_percent': soil_like_percent,
         'cnn_soil_pred_label': cnn_soil_pred_label,
         'cnn_soil_pred_prob': cnn_soil_pred_prob,
-        'detections': object_detections,
-        'detection_count': len(object_detections),
-        'detection_status': detection_status,
         # Enhanced Phase 1 results
         'enhanced_soil_analysis': {
             'soil_type': soil_type,
@@ -1172,62 +1124,6 @@ def analyze():
                 print(f"[DEBUG] Multi-depth Comprehensive fertility SKIPPED for {normalized_label}")
     
     return jsonify(response_data)
-
-@app.route('/detect', methods=['POST'])
-def detect_objects():
-    """Run YOLO object detection on an uploaded image without soil classification."""
-    uploaded_file = request.files.get('file')
-    if uploaded_file is None or not uploaded_file.filename:
-        return jsonify({'error': "Missing image upload in 'file' field"}), 400
-
-    if yolo_model is None:
-        return jsonify({'error': 'YOLO detection model is unavailable'}), 503
-
-    try:
-        image = load_image_with_orientation(uploaded_file.stream)
-        image_array = np.array(image.convert('RGB'))
-    except Exception as e:
-        return jsonify({'error': f'Invalid or unreadable image: {str(e)}'}), 400
-
-    try:
-        enhanced_image = enhance_image_clahe(image_array)
-        results = yolo_model(enhanced_image, size=640)
-        detections_table = results.pandas().xyxy[0]
-        detections = [
-            {
-                'class': str(row['name']),
-                'confidence': float(row['confidence']),
-                'bbox': {
-                    'xmin': float(row['xmin']),
-                    'ymin': float(row['ymin']),
-                    'xmax': float(row['xmax']),
-                    'ymax': float(row['ymax']),
-                },
-            }
-            for _, row in detections_table.iterrows()
-        ]
-    except Exception as e:
-        app.logger.exception("YOLO detection failed")
-        return jsonify({'error': f'YOLO detection failed: {str(e)}'}), 500
-
-    critical_keywords = {
-        'person', 'human', 'man', 'woman', 'boy', 'girl', 'child', 'face',
-        'laptop', 'computer', 'monitor', 'screen', 'tv', 'tablet', 'notebook',
-        'phone', 'cell phone', 'cellphone',
-    }
-    critical_detections = [
-        detection for detection in detections
-        if any(
-            keyword in detection['class'].strip().lower().replace('_', ' ').replace('-', ' ')
-            for keyword in critical_keywords
-        )
-    ]
-    return jsonify({
-        'detections': detections,
-        'detection_count': len(detections),
-        'critical_objects_detected': bool(critical_detections),
-        'critical_detections': critical_detections,
-    })
 
 @app.route('/visualizations/list', methods=['GET'])
 def list_visualizations():
@@ -1304,67 +1200,6 @@ def get_visualization(filename):
 def test():
     print("[DEBUG] Test endpoint accessed!", flush=True)
     return "Backend is working!"
-
-@app.route('/analyze-surface', methods=['POST'])
-def analyze_surface():
-    """Estimate visible soil texture without running depth or object analysis."""
-    img_np, upload_error = load_analysis_upload()
-    if upload_error is not None:
-        return upload_error
-
-    green_mask = (
-        (img_np[:, :, 1] > 100)
-        & (img_np[:, :, 1] > img_np[:, :, 0])
-        & (img_np[:, :, 1] > img_np[:, :, 2])
-    )
-    try:
-        if soil_texture_model is not None:
-            soil_image = Image.fromarray(img_np)
-            input_tensor = soil_texture_transform(soil_image).unsqueeze(0)
-            with torch.no_grad():
-                probabilities = torch.softmax(soil_texture_model(input_tensor), dim=1)[0].cpu().tolist()
-            best_index = int(np.argmax(probabilities))
-            soil_classification = {
-                'soil_type': soil_texture_class_names[best_index],
-                'confidence': round(float(probabilities[best_index]), 4),
-                'scores': {
-                    class_name: round(float(probabilities[index]), 4)
-                    for index, class_name in enumerate(soil_texture_class_names)
-                },
-                'classification_method': 'trained_texture_cnn',
-                'limitation': 'Model confidence is not a laboratory measurement; verify texture with a field or laboratory test.'
-            }
-        else:
-            soil_classification = classify_visual_soil_texture(img_np, green_mask)
-    except Exception as error:
-        app.logger.exception("Surface soil classification failed")
-        return jsonify({'error': 'Surface soil classification failed', 'details': str(error)}), 500
-
-    return jsonify({
-        'analysis_type': 'surface_soil_texture',
-        'soil_classification': soil_classification,
-        'planting_guidance': get_soil_crop_guidance(soil_classification['soil_type'])
-    })
-
-@app.route('/analyze-depth', methods=['POST'])
-def analyze_depth():
-    """Analyze visible soil layers and relative depth without surface classification."""
-    img_np, upload_error = load_analysis_upload()
-    if upload_error is not None:
-        return upload_error
-
-    try:
-        from multi_layer_soil_analysis import MultiLayerSoilAnalyzer
-
-        depth_result = MultiLayerSoilAnalyzer().detect_soil_layers(img_np)
-    except Exception as error:
-        app.logger.exception("Standalone soil depth analysis failed")
-        return jsonify({'error': 'Soil depth analysis failed', 'details': str(error)}), 500
-
-    return jsonify({
-        'analysis_type': 'soil_depth',
-        'depth_analysis': depth_result
-    })
 
 @app.route('/analyze-multi-layer', methods=['POST'])
 def analyze_multi_layer():
@@ -1846,6 +1681,16 @@ def analyze_frame():
         traceback.print_exc()
         return jsonify({'error': f'Analysis failed: {str(e)}'}), 500
 
+# --- SocketIO Run Block ---
+if __name__ == "__main__":
+    try:
+        print(f"[CONFIG] Starting SocketIO server on {BACKEND_IP}:8080")
+        socketio.run(app, host=BACKEND_IP, port=8080, debug=False)
+    except Exception as e:
+        print(f"[ERROR] SocketIO failed to start: {e}")
+        print(f"[INFO] Falling back to regular Flask server on 0.0.0.0:8080")
+        app.run(host="0.0.0.0", port=8080, debug=False)
+
 @app.route("/api/ping", methods=["GET", "POST"])
 def ping():
     print("[DEBUG] Ping endpoint accessed!", flush=True)
@@ -1915,77 +1760,17 @@ def index():
     print("[DEBUG] Root endpoint accessed!", flush=True)
     return jsonify({"status": "Backend running", "endpoints": ["/analyze", "/api/test", "/"]})
 
-@app.route("/socket-test", methods=["GET"])
-def socket_test():
-    return """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Greenspace Socket.IO Test</title>
-  <style>
-    body { font: 16px system-ui, sans-serif; max-width: 48rem; margin: 3rem auto; padding: 0 1rem; }
-    #status { padding: 1rem; border-radius: .4rem; background: #eee; white-space: pre-wrap; }
-    .ok { background: #d8f3dc !important; }
-    .error { background: #ffe0e0 !important; }
-  </style>
-</head>
-<body>
-  <h1>Greenspace Socket.IO Test</h1>
-  <p>This page connects to the backend and sends a Socket.IO ping event.</p>
-  <div id="status">Connecting...</div>
-  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"
-          onerror="document.getElementById('status').textContent='Could not load the Socket.IO client library. Check internet access and reload.'; document.getElementById('status').className='error';"></script>
-  <script>
-    const status = document.getElementById('status');
-    if (typeof io === 'undefined') {
-      status.textContent = 'Socket.IO client library did not load.';
-      status.className = 'error';
-      throw new Error('Socket.IO client library did not load');
-    }
-    const socket = io();
-    let pingTimer;
-    socket.on('connect', () => {
-      status.textContent = 'Connected. Waiting for ping response...';
-      status.className = '';
-      socket.emit('socket_ping', { timestamp: Date.now() });
-      clearTimeout(pingTimer);
-      pingTimer = setTimeout(() => {
-        status.textContent = 'Connected, but no socket_pong response was received.';
-        status.className = 'error';
-      }, 5000);
-    });
-    socket.on('socket_pong', (result) => {
-      clearTimeout(pingTimer);
-      status.textContent = 'SUCCESS: Socket.IO connected and received socket_pong.\\n' +
-        JSON.stringify(result, null, 2);
-      status.className = 'ok';
-    });
-    socket.on('connect_error', (error) => {
-      status.textContent = 'Connection failed: ' + error.message;
-      status.className = 'error';
-    });
-    socket.on('disconnect', (reason) => {
-      clearTimeout(pingTimer);
-      status.textContent = 'Disconnected: ' + reason;
-      status.className = 'error';
-    });
-  </script>
-</body>
-</html>"""
-
 print('Registered routes:')
 for rule in app.url_map.iter_rules():
     print(rule)
 
-@app.route("/openapi.json", methods=["GET"])
-def openapi_spec():
-    return send_from_directory(
-        os.path.dirname(__file__),
-        "openapi.json",
-        mimetype="application/json",
-    )
-
-if __name__ == "__main__":
-    print(f"[CONFIG] Starting SocketIO server on {BACKEND_IP}:8080")
-    socketio.run(app, host=BACKEND_IP, port=8080, debug=False)
+if __name__ == '__main__':
+    print("\n" + "!" * 80)
+    print("!🚀 ENHANCED SOIL ANALYSIS BACKEND - UPDATED VERSION!")
+    print("!✅ Color-based classification fix ENABLED")
+    print("!✅ Robust depth detection ENABLED") 
+    print("!✅ Multi-layer analysis ENABLED")
+    print("!✅ Debug logging ENHANCED")
+    print("!" * 80)
+    print()
+    app.run(host='0.0.0.0', port=8080, debug=True)

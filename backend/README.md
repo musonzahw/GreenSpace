@@ -1,10 +1,7 @@
 <div align="center">
-
-<h1>🌱</h1>
-<img src="https://readme-typing-svg.demolab.com?font=Sora&weight=700&size=36&pause=1000&color=2D6A4F&center=true&vCenter=true&width=700&height=80&lines=Greenspace+Backend;Soil+Intelligence+Engine;Powered+by+Sage+AI" alt="Greenspace — Powered by Sage AI" />
+<img src="https://readme-typing-svg.demolab.com?font=Sora&weight=700&size=36&pause=1000&color=2D6A4F&center=true&vCenter=true&width=700&height=80&lines=Greenspace+ML;Soil+Intelligence+Engine;Powered+by+Sage+AI" alt="Greenspace — Powered by Sage AI" />
 
 <br/>
-
 <img src="https://img.shields.io/badge/Model-Sage%20%7C%20EfficientNet--B0-4CAF50?style=for-the-badge&logo=pytorch&logoColor=white" />
 <img src="https://img.shields.io/badge/Safety-YOLOv5x-FF6B35?style=for-the-badge&logo=pytorch&logoColor=white" />
 <img src="https://img.shields.io/badge/Framework-Flask-000000?style=for-the-badge&logo=flask&logoColor=white" />
@@ -12,7 +9,6 @@
 <img src="https://img.shields.io/badge/Database-Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" />
 
 <br/><br/>
-
 <img src="https://img.shields.io/badge/PyTorch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" />
 <img src="https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white" />
 <img src="https://img.shields.io/badge/scikit--learn-F7931E?style=for-the-badge&logo=scikitlearn&logoColor=white" />
@@ -20,22 +16,17 @@
 <img src="https://img.shields.io/badge/Weights_%26_Biases-FFBE00?style=for-the-badge&logo=weightsandbiases&logoColor=black" />
 
 <br/><br/>
-
 <img src="https://img.shields.io/badge/Python-3.10-3776AB?style=for-the-badge&logo=python&logoColor=white" />
 <img src="https://img.shields.io/badge/Status-Active%20Development-brightgreen?style=for-the-badge" />
 <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" />
 
 <br/><br/>
-
 > **Greenspace** is an AI-powered mobile platform that analyses soil health from a single phone photo —
 > classifying land as **Barren**, **Semi-Vegetative**, or **Suspected Fertile**, with fertility scoring,
 > multi-layer soil profiling, and personalised planting recommendations.
 > The core classification model is named **Sage**.
 
 </div>
-
----
-
 ## 📖 Table of Contents
 
 - [What It Does](#what-it-does)
@@ -43,17 +34,14 @@
 - [Tech Stack](#tech-stack)
 - [Model Training](#model-training)
 - [API Endpoints](#api-endpoints)
-- [Project Structure](#project-structure)
 - [Setup and Running](#setup-and-running)
 - [Progress Level](#progress-level)
 - [Upcoming Improvements](#upcoming-improvements)
 
 ---
-
 ## 🌍 What It Does <a id="what-it-does"></a>
 
 Greenspace gives farmers, gardeners, and agricultural researchers an instant, camera-based soil assessment tool — no lab equipment, no soil sensors, just a smartphone.
-
 ```
 📸 User takes a photo of soil
         ↓
@@ -69,7 +57,6 @@ Greenspace gives farmers, gardeners, and agricultural researchers an instant, ca
         ↓
 📊  Fertility score (0–100%) + planting recommendation
 ```
-
 ### Classification Classes
 
 | Class | Fertility Range | Meaning |
@@ -77,8 +64,6 @@ Greenspace gives farmers, gardeners, and agricultural researchers an instant, ca
 | 🟤 **Barren** | 0 – 29% | Poor or depleted soil, not ready for planting |
 | 🟡 **Semi-Vegetative** | 30 – 60% | Moderate potential, improvement recommended |
 | 🟢 **Suspected Fertile** | 80 – 95% | Rich soil, suitable for most crops |
-
----
 
 ## ⚙️ How It Works <a id="how-it-works"></a>
 
@@ -119,8 +104,6 @@ Using **Sobel gradients**, **texture variance**, and **KMeans clustering**, the 
 
 > ⚠️ Layer thickness is reported as **% of image height**, not cm. Absolute depth requires a known reference object in the frame (ruler, coin, etc.).
 
----
-
 ## 🛠️ Tech Stack <a id="tech-stack"></a>
 
 | Layer | Technology |
@@ -138,52 +121,7 @@ Using **Sobel gradients**, **texture variance**, and **KMeans clustering**, the 
 | **Report Generation** | ReportLab (PDF training reports) |
 | **Frontend** | React Native (TypeScript) |
 
----
-
 ## 🏋️ Model Training <a id="model-training"></a>
-
-### Soil Texture Classifier (separate six-class model)
-
-The existing `soil_classifier.pt` predicts land/fertility classes. It is not
-retrained or overwritten by the independent texture workflow. The texture model
-recognizes **chalky, clay, loamy, peaty, sandy, and silty** soil and is saved as
-`models/soil_texture_classifier.pt`. `/analyze-surface` uses that checkpoint
-when installed; until then it returns the clearly marked visual-heuristic
-estimate. `/analyze-depth` remains independent.
-
-Arrange verified, labeled photos into split folders:
-
-```
-soil_texture_dataset/
-├── train/
-│   ├── chalky/  clay/  loamy/  peaty/  sandy/  silty/
-├── val/
-│   └── (the same six class folders)
-└── test/
-    └── (the same six class folders)
-```
-
-Put each image in exactly one class and one split. Split by sample/site (not
-random near-identical photos): photos from the same soil sample or location
-should stay together in a single split. The trainer checks all six classes,
-readable images, and exact duplicate images across splits. Use lab or
-well-performed field texture labels where possible; appearance alone cannot
-confirm a soil texture. Aim for at least 100 varied labeled images per class
-for an initial experiment, and collect more across locations, moisture levels,
-seasons, lighting, and cameras before relying on model quality. Keep a
-representative, untouched test split for the final evaluation.
-
-Train with the default ImageNet-pretrained ResNet18:
-
-```bash
-python ml/training/train_soil_texture.py --data-dir soil_texture_dataset
-```
-
-The script selects the best checkpoint by validation macro-F1, evaluates it
-once on the held-out test split, and writes a per-class report and confusion
-matrix beside the checkpoint. To train without downloading pretrained weights,
-pass `--no-pretrained`. Restart the backend after installing a trained
-checkpoint so it is loaded by the surface endpoint.
 
 ### Dataset
 
@@ -193,7 +131,6 @@ land classification v2/
 ├── semi-vegetative/    ~165 images
 └── suspected-fertile/  ~160 images
 ```
-
 > ⚠️ Class imbalance exists. Handled via `WeightedRandomSampler` and weighted loss.
 
 ### Training Pipeline
@@ -229,7 +166,6 @@ python ml/training/train.py
 - Live dashboard at [wandb.ai](https://wandb.ai) during training
 
 ---
-
 ## 🌐 API Endpoints <a id="api-endpoints"></a>
 
 ### Flask (port 8080)
@@ -237,8 +173,6 @@ python ml/training/train.py
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/analyze` | Full soil analysis pipeline |
-| `POST` | `/analyze-surface` | Independent visual estimate of soil texture plus crop guidance for the six texture classes |
-| `POST` | `/analyze-depth` | Independent soil-layer and relative-depth analysis |
 | `POST` | `/analyze-multi-layer` | Dedicated layer-by-layer analysis |
 | `POST` | `/analyze-frame` | Real-time base64 frame analysis |
 | `POST` | `/validate-accuracy` | Multi-run consistency validation |
@@ -265,43 +199,6 @@ python ml/training/train.py
 
 ---
 
-## 📁 Project Structure <a id="project-structure"></a>
-
-```
-backend/
-├── app.py                            ← Main Flask app (entry point)
-├── soil_helpers.py                   ← Enhanced colour/texture analysis
-├── multi_layer_soil_analysis.py      ← Layer detection & profiling
-├── color_based_classification_fix.py ← HSV-based CNN correction layer
-├── data_collection.py                ← Auto-logs scans for retraining
-├── data_manager.py                   ← CLI training data manager
-├── chatbot_api.py                    ← GPT-3.5 FastAPI app
-├── reset_password_api.py             ← Password reset FastAPI app
-├── add_feedback.py                   ← CLI to verify collected samples
-├── pyproject.toml                    ← Runtime and development dependencies
-├── uv.lock                           ← Resolved dependency lockfile
-├── requirements.txt
-├── README.md
-│
-├── api/routes/
-│   ├── forum_api.py
-│   └── event_api.py
-│
-├── ml/training/
-│   ├── train.py                      ← Sage training script
-│   ├── train_soil_texture.py         ← Independent six-class texture training
-│   └── prepare_training_data.py      ← Merge field samples into dataset
-│
-├── models/                           ← .pt weights (gitignored)
-│   ├── soil_classifier.pt            ← Sage weights
-│   └── yolov5x.pt
-│
-├── scripts/                          ← Debug & utility tools
-├── tests/                            ← test_*.py files only
-├── visualizations/                   ← Runtime overlay images (gitignored)
-└── soil_training_data/               ← Field data collection (gitignored)
-```
-
 ---
 
 ## 🚀 Setup and Running <a id="setup-and-running"></a>
@@ -309,16 +206,9 @@ backend/
 ### Prerequisites
 
 ```bash
-Python 3.10–3.12
-py -3.10 -m pip install uv
-py -3.10 -m uv sync --locked
+Python 3.10+
+pip install -r requirements.txt
 ```
-
-`pyproject.toml` defines the backend dependencies and `uv.lock` pins the
-resolved versions. `uv sync --locked` installs the locked runtime and dev
-dependencies and fails rather than silently updating an out-of-date lockfile.
-`requirements.txt` is retained as a compatibility list for pip-based installs;
-use `uv.lock` for reproducible environments.
 
 ### Environment Variables
 
@@ -327,27 +217,14 @@ Create a `.env` file at the project root:
 ```env
 BACKEND_URL=http://0.0.0.0:8080
 FLASK_SECRET_KEY=your-secret-key
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-OPENAI_API_KEY=your-openai-key
 WANDB_API_KEY=your-wandb-key
 ```
 
 ### Run the Backend
 
 ```bash
-py -3.10 -m uv run --locked python app.py
+python app.py
 ```
-
-Open `http://127.0.0.1:8080/docs/` for Swagger UI, or `http://127.0.0.1:8080/openapi.json` for the OpenAPI document. Swagger UI can test the documented HTTP endpoints; the `live_preview_frame` Socket.IO event requires a Socket.IO client.
-
-Use `POST /analyze` in Swagger UI to get soil-analysis results and supported YOLO detections together in the response (`detections`, `detection_count`, and `detection_status`). The pretrained YOLO model only recognizes its trained classes; it may not identify stones or rocks unless the model has been trained to detect them. `POST /detect` runs the same object detector without soil classification.
-
-Use `/analyze-surface` and `/analyze-depth` to run surface texture and profile-depth analysis separately. Surface labels are visual heuristic estimates, not laboratory-confirmed classifications; confirm texture with a field or laboratory test. Depth is relative to image height, not an absolute measurement, unless the photo includes a known scale reference.
-
-`/analyze-surface` returns `planting_guidance` alongside `soil_classification`: `generally_suitable`, `suitable_with_condition`, `more_difficult`, and `notes`. The crop lists follow the supplied guidance and are not guarantees; climate, cultivar, pH, drainage, irrigation, and local growing conditions can change suitability. Unknown soil classifications return empty crop lists and a prompt to confirm the soil type.
-
-Open `http://127.0.0.1:8080/socket-test` to check the live Socket.IO connection. The page connects and sends `socket_ping`; a successful `socket_pong` response confirms the connection and event handler are working.
 
 ### Run the Chatbot API (separate process)
 
@@ -364,9 +241,7 @@ python ml/training/prepare_training_data.py
 # Step 2 — train (live charts stream to wandb.ai)
 python ml/training/train.py
 ```
-
 ---
-
 ## 📊 Progress Level <a id="progress-level"></a>
 
 ```
@@ -385,7 +260,6 @@ Frontend Integration    ████████████████░░�
 > **Sage's accuracy is the primary bottleneck.** Currently ~429 training images across 3 classes with imbalance. Target is 500+ per class (1,500 total) for production-quality accuracy.
 
 ---
-
 ## 🔮 Upcoming Improvements <a id="upcoming-improvements"></a>
 
 ### 🧠 Sage Model Quality
@@ -418,7 +292,6 @@ Frontend Integration    ████████████████░░�
 - [ ] Rate limiting on `/analyze` endpoint
 
 ---
-
 <div align="center">
 
 **Built with 💚 for sustainable agriculture**
@@ -439,5 +312,4 @@ Frontend Integration    ████████████████░░�
 <br/><br/>
 
 *© 2025 Witness Musonza · Professional pseudonym: **Sage** · All rights reserved.*
-
 </div>
